@@ -14,24 +14,25 @@ import (
 // Prices stored on orders and logs keep the caller's written form; only the key is
 // canonical. Ordering in the skiplists and the treemaps already compares by value,
 // so the key is needed only where a map is keyed by price.
+//
+// The key holds only the trimmed 128-bit coefficient, its scale and its sign. A
+// price whose coefficient udecimal keeps in a big.Int has no such key, so entry
+// refuses it rather than carrying a string here.
 type priceKey struct {
-	neg  bool
 	hi   uint64
 	lo   uint64
 	prec uint8
-	// text is set only for a price whose coefficient needs more than 128 bits,
-	// which udecimal keeps in a big.Int; see bigPriceKey.
-	text string
+	neg  bool
 }
 
-// priceKeyOf returns the canonical key of p. For a coefficient within 128 bits it
-// does not allocate.
-func priceKeyOf(p udecimal.Decimal) priceKey {
+// priceKeyOf returns the canonical key of p. The second result is false when the
+// coefficient needs more than 128 bits; the book refuses such a price at entry.
+func priceKeyOf(p udecimal.Decimal) (priceKey, bool) {
 	neg, hi, lo, prec, ok := p.ToHiLo()
 	if !ok {
-		return bigPriceKey(p)
+		return priceKey{}, false
 	}
-	return trimmedKey(neg, hi, lo, prec)
+	return trimmedKey(neg, hi, lo, prec), true
 }
 
 // decimalBase is the radix of the coefficient's trailing zeros.
@@ -49,21 +50,5 @@ func trimmedKey(neg bool, hi, lo uint64, prec uint8) priceKey {
 		hi, lo = qHi, qLo
 		prec--
 	}
-	return priceKey{neg: neg, hi: hi, lo: lo, prec: prec}
-}
-
-// bigPriceKey keys a price whose coefficient udecimal stores in a big.Int. udecimal
-// has no allocation-free way to reach that coefficient, so the canonical text, which
-// String produces without trailing zeros, is used. The text is parsed back first: a
-// value whose canonical form fits 128 bits takes the same key as its in-range
-// spelling, so equal prices never get two keys. This path allocates; it is reached
-// only by a price with more than about 38 significant digits.
-func bigPriceKey(p udecimal.Decimal) priceKey {
-	text := p.String()
-	if c, err := udecimal.Parse(text); err == nil {
-		if neg, hi, lo, prec, ok := c.ToHiLo(); ok {
-			return trimmedKey(neg, hi, lo, prec)
-		}
-	}
-	return priceKey{text: text}
+	return priceKey{hi: hi, lo: lo, prec: prec, neg: neg}
 }

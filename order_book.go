@@ -2,6 +2,7 @@ package match
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 
@@ -112,20 +113,42 @@ func newOrderBookWithPublisher(
 }
 
 // Restore restores the order book state from a snapshot.
-func (book *OrderBook) Restore(snap *OrderBookSnapshot) {
+//
+// A snapshot does not carry the orders' canonical price keys, so Restore computes
+// each one. A price whose coefficient needs more than 128 bits has no such key;
+// the book refuses those at entry, so a snapshot holding one predates that rule.
+// Restore checks every order before it inserts any and returns an error wrapping
+// ErrInvalidParam for such a snapshot, leaving the book as it was.
+func (book *OrderBook) Restore(snap *OrderBookSnapshot) error {
+	for _, side := range [][]*Order{snap.Bids, snap.Asks} {
+		for _, o := range side {
+			if _, ok := priceKeyOf(o.Price); !ok {
+				return fmt.Errorf("%w: snapshot order %s has price %s, whose coefficient needs more than 128 bits",
+					ErrInvalidParam, o.ID, o.Price.String())
+			}
+		}
+	}
+
 	book.seqID.Store(snap.SeqID)
 	book.tradeID.Store(snap.TradeID)
 
 	for _, o := range snap.Bids {
-		newOrder := acquireOrder()
-		*newOrder = *o
-		book.bidQueue.insertOrder(newOrder)
+		book.bidQueue.insertOrder(restoredOrder(o))
 	}
 	for _, o := range snap.Asks {
-		newOrder := acquireOrder()
-		*newOrder = *o
-		book.askQueue.insertOrder(newOrder)
+		book.askQueue.insertOrder(restoredOrder(o))
 	}
+	return nil
+}
+
+// restoredOrder copies a snapshot order into a pooled order with its canonical
+// price key. Restore has already checked that every price has one.
+func restoredOrder(o *Order) *Order {
+	order := acquireOrder()
+	*order = *o
+	order.key, _ = priceKeyOf(order.Price)
+	order.keySet = true
+	return order
 }
 
 // MarketID returns the market identifier for this order book.
@@ -244,6 +267,20 @@ func (book *OrderBook) PlaceOrder(req *protocol.PlaceOrderRequest) (*LogBatch, e
 		)
 	}
 
+	// A price level is keyed by its canonical value, which is the trimmed 128-bit
+	// coefficient without trailing zeros. A price whose coefficient needs more than
+	// 128 bits has no such key, so it is refused here, before it reaches the book.
+	key, keyable := priceKeyOf(req.Price)
+	if !keyable {
+		return book.rejectCall(
+			req.CommandID,
+			req.OrderID,
+			req.UserID,
+			protocol.RejectReasonInvalidPayload,
+			req.Timestamp,
+		)
+	}
+
 	// Check for duplicate ID
 	if book.bidQueue.order(req.OrderID) != nil || book.askQueue.order(req.OrderID) != nil {
 		return book.rejectCall(
@@ -259,6 +296,8 @@ func (book *OrderBook) PlaceOrder(req *protocol.PlaceOrderRequest) (*LogBatch, e
 	order.ID = req.OrderID
 	order.Side = req.Side
 	order.Price = req.Price
+	order.key = key
+	order.keySet = true
 	order.Size = req.Size
 	order.Type = req.OrderType
 	order.UserID = req.UserID
@@ -342,9 +381,10 @@ func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (*LogBatch,
 		myQueue = book.askQueue
 	}
 
-	myQueue.removeOrder(order.Price, order.ID)
+	myQueue.removeOrder(order)
 	totalSize := order.Size.Add(order.HiddenSize)
-	log := NewCancelLog(
+	log := fillCancelLog(
+		book.batch.nextLog(),
 		book.depthSeq(),
 		req.CommandID,
 		book.engineID,
@@ -360,7 +400,6 @@ func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (*LogBatch,
 	// The whole visible part leaves the book at its price. The hidden part was
 	// never depth, so it does not appear here even though Size carries it.
 	log.VisibleRemoved = order.Size
-	book.batch.Logs = append(book.batch.Logs, log)
 	releaseOrder(order)
 
 	return &book.batch, nil
@@ -394,7 +433,10 @@ func (book *OrderBook) AmendOrder(req *protocol.AmendOrderRequest) (*LogBatch, e
 	// A new size must be a whole number of steps when the amend names a step. Zero
 	// on either side means no size or no unit is given, and nothing is checked.
 	offStep := !req.NewSize.IsZero() && !req.StepSize.IsZero() && !isWholeSteps(req.NewSize, req.StepSize)
-	if req.Timestamp <= 0 || req.OrderID == "" || offStep {
+	// A new price is keyed at entry, like a new order's. Zero means "keep the
+	// price" and adds no price of its own.
+	newPriceKey, priceKeyable := priceKeyOf(req.NewPrice)
+	if req.Timestamp <= 0 || req.OrderID == "" || offStep || !priceKeyable {
 		return book.rejectCall(
 			req.CommandID,
 			req.OrderID,
@@ -421,6 +463,7 @@ func (book *OrderBook) AmendOrder(req *protocol.AmendOrderRequest) (*LogBatch, e
 	// 0 means no change
 	if newPrice.IsZero() {
 		newPrice = order.Price
+		newPriceKey = order.key
 	}
 	if newSize.IsZero() {
 		newSize = order.Size.Add(order.HiddenSize)
@@ -464,7 +507,8 @@ func (book *OrderBook) AmendOrder(req *protocol.AmendOrderRequest) (*LogBatch, e
 	if depthChanged {
 		amendSeqID = book.depthSeq()
 	}
-	log := NewAmendLog(
+	log := fillAmendLog(
+		book.batch.nextLog(),
 		amendSeqID,
 		req.CommandID,
 		book.engineID,
@@ -480,12 +524,13 @@ func (book *OrderBook) AmendOrder(req *protocol.AmendOrderRequest) (*LogBatch, e
 		req.Timestamp,
 	)
 	log.VisibleRemoved = visibleRemoved
-	book.batch.Logs = append(book.batch.Logs, log)
 
 	if isPriceChange || isSizeIncrease {
 		// Path 1: Priority Loss (Re-match)
-		myQueue.removeOrder(oldPrice, order.ID)
+		myQueue.removeOrder(order)
 		order.Price = newPrice
+		order.key = newPriceKey
+		order.keySet = true
 		order.Timestamp = req.Timestamp
 
 		// The new total is matched whole, as a new limit order is. Splitting it into
@@ -617,7 +662,8 @@ func (book *OrderBook) rejectCall(
 	reason protocol.RejectReason,
 	timestamp int64,
 ) (*LogBatch, error) {
-	log := NewRejectLog(
+	fillRejectLog(
+		book.batch.nextLog(),
 		0,
 		commandID,
 		book.engineID,
@@ -627,7 +673,6 @@ func (book *OrderBook) rejectCall(
 		reason,
 		timestamp,
 	)
-	book.batch.Logs = append(book.batch.Logs, log)
 	return &book.batch, nil
 }
 
@@ -738,7 +783,8 @@ func (book *OrderBook) rejectInvalidPayload(
 	timestamp int64,
 ) {
 	book.batch.reclaim()
-	log := NewRejectLog(
+	fillRejectLog(
+		book.batch.nextLog(),
 		0,
 		commandID,
 		book.engineID,
@@ -748,7 +794,6 @@ func (book *OrderBook) rejectInvalidPayload(
 		reason,
 		timestamp,
 	)
-	book.batch.Logs = append(book.batch.Logs, log)
 	book.publisher.Publish(book.batch.Logs)
 }
 
@@ -800,7 +845,8 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 		if tOrd == nil {
 			book.prepareIcebergForResting(order)
 			myQueue.insertOrder(order)
-			log := NewOpenLog(
+			fillOpenLog(
+				book.batch.nextLog(),
 				book.depthSeq(),
 				commandID,
 				book.engineID,
@@ -814,7 +860,6 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 				order.Type,
 				timestamp,
 			)
-			book.batch.Logs = append(book.batch.Logs, log)
 			return
 		}
 
@@ -822,7 +867,8 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 			(order.Side == Sell && order.Price.GreaterThan(tOrd.Price)) {
 			book.prepareIcebergForResting(order)
 			myQueue.insertOrder(order)
-			log := NewOpenLog(
+			fillOpenLog(
+				book.batch.nextLog(),
 				book.depthSeq(),
 				commandID,
 				book.engineID,
@@ -836,7 +882,6 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 				order.Type,
 				timestamp,
 			)
-			book.batch.Logs = append(book.batch.Logs, log)
 			return
 		}
 
@@ -845,7 +890,8 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 			matchSize := order.Size
 			tOrd.Size = tOrd.Size.Sub(matchSize)
 			tOrd.FilledSize = tOrd.FilledSize.Add(matchSize)
-			log := NewMatchLog(
+			fillMatchLog(
+				book.batch.nextLog(),
 				book.depthSeq(),
 				commandID,
 				book.engineID,
@@ -860,7 +906,6 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 				matchSize,
 				timestamp,
 			)
-			book.batch.Logs = append(book.batch.Logs, log)
 			order.FilledSize = order.FilledSize.Add(matchSize)
 			targetQueue.pushFront(tOrd)
 			releaseOrder(order)
@@ -872,7 +917,8 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 		matchSize := tOrd.Size
 		tOrd.FilledSize = tOrd.FilledSize.Add(matchSize)
 		tOrd.Size = udecimal.Zero
-		log := NewMatchLog(
+		fillMatchLog(
+			book.batch.nextLog(),
 			book.depthSeq(),
 			commandID,
 			book.engineID,
@@ -887,7 +933,6 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 			matchSize,
 			timestamp,
 		)
-		book.batch.Logs = append(book.batch.Logs, log)
 		order.Size = order.Size.Sub(matchSize)
 		order.FilledSize = order.FilledSize.Add(matchSize)
 
@@ -967,7 +1012,8 @@ func (book *OrderBook) handleFOKOrder(commandID string, order *Order, timestamp 
 				reason = protocol.RejectReasonPriceMismatch
 			}
 		}
-		log := NewRejectLog(
+		log := fillRejectLog(
+			book.batch.nextLog(),
 			0,
 			commandID,
 			book.engineID,
@@ -978,7 +1024,6 @@ func (book *OrderBook) handleFOKOrder(commandID string, order *Order, timestamp 
 			timestamp,
 		)
 		log.Side, log.Price, log.Remaining, log.OrderType = order.Side, order.Price, order.Size, order.Type
-		book.batch.Logs = append(book.batch.Logs, log)
 		releaseOrder(order)
 		return
 	}
@@ -1004,7 +1049,8 @@ func (book *OrderBook) handlePostOnlyOrder(
 	if tOrd != nil {
 		if (order.Side == Buy && order.Price.GreaterThanOrEqual(tOrd.Price)) ||
 			(order.Side == Sell && order.Price.LessThanOrEqual(tOrd.Price)) {
-			log := NewRejectLog(
+			log := fillRejectLog(
+				book.batch.nextLog(),
 				0,
 				commandID,
 				book.engineID,
@@ -1015,7 +1061,6 @@ func (book *OrderBook) handlePostOnlyOrder(
 				timestamp,
 			)
 			log.Side, log.Price, log.Remaining, log.OrderType = order.Side, order.Price, order.Size, order.Type
-			book.batch.Logs = append(book.batch.Logs, log)
 			releaseOrder(order)
 			return
 		}
@@ -1084,7 +1129,8 @@ func (book *OrderBook) takeLiquidity(
 	for {
 		tOrd := targetQueue.peekHeadOrder()
 		if tOrd == nil {
-			log := NewRejectLog(
+			log := fillRejectLog(
+				book.batch.nextLog(),
 				0,
 				commandID,
 				book.engineID,
@@ -1096,7 +1142,6 @@ func (book *OrderBook) takeLiquidity(
 			)
 			log.Side, log.Price, log.OrderType = order.Side, order.Price, order.Type
 			setUnfilled(log, order, quoteLeft)
-			book.batch.Logs = append(book.batch.Logs, log)
 			releaseOrder(order)
 			break
 		}
@@ -1105,7 +1150,8 @@ func (book *OrderBook) takeLiquidity(
 		// remainder goes back unfrozen. The bound is inclusive.
 		if (walk.priceRequired || order.Price.GreaterThan(udecimal.Zero)) &&
 			beyondProtectionPrice(order.Side, tOrd.Price, order.Price) {
-			log := NewRejectLog(
+			log := fillRejectLog(
+				book.batch.nextLog(),
 				0,
 				commandID,
 				book.engineID,
@@ -1117,7 +1163,6 @@ func (book *OrderBook) takeLiquidity(
 			)
 			log.Side, log.Price, log.OrderType = order.Side, order.Price, order.Type
 			setUnfilled(log, order, quoteLeft)
-			book.batch.Logs = append(book.batch.Logs, log)
 			releaseOrder(order)
 			break
 		}
@@ -1149,7 +1194,8 @@ func (book *OrderBook) takeLiquidity(
 		// point a non-zero matchSize is always at least one whole step.
 		if matchSize.IsZero() {
 			// Produce Reject Log so OMS can unfreeze the remaining funds.
-			log := NewRejectLog(
+			log := fillRejectLog(
+				book.batch.nextLog(),
 				0,
 				commandID,
 				book.engineID,
@@ -1161,7 +1207,6 @@ func (book *OrderBook) takeLiquidity(
 			)
 			log.Side, log.Price, log.OrderType = order.Side, order.Price, order.Type
 			setUnfilled(log, order, quoteLeft)
-			book.batch.Logs = append(book.batch.Logs, log)
 			releaseOrder(order)
 			break
 		}
@@ -1174,7 +1219,8 @@ func (book *OrderBook) takeLiquidity(
 		} else {
 			tOrd.Size = tOrd.Size.Sub(matchSize)
 		}
-		log := NewMatchLog(
+		fillMatchLog(
+			book.batch.nextLog(),
 			book.depthSeq(),
 			commandID,
 			book.engineID,
@@ -1189,7 +1235,6 @@ func (book *OrderBook) takeLiquidity(
 			matchSize,
 			timestamp,
 		)
-		book.batch.Logs = append(book.batch.Logs, log)
 
 		if quoteSized {
 			quoteLeft = quoteLeft.Sub(matchSize.Mul(tOrd.Price))
@@ -1258,7 +1303,8 @@ func (book *OrderBook) checkReplenish(
 		order.Timestamp = timestamp
 		q.insertOrder(order) // Insert at end (Priority Loss)
 
-		log := NewOpenLog(
+		fillOpenLog(
+			book.batch.nextLog(),
 			book.depthSeq(),
 			commandID,
 			book.engineID,
@@ -1272,7 +1318,6 @@ func (book *OrderBook) checkReplenish(
 			order.Type,
 			timestamp,
 		)
-		book.batch.Logs = append(book.batch.Logs, log)
 		return true
 	}
 	return false

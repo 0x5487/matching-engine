@@ -556,7 +556,9 @@ func (engine *MatchingEngine) restoreMarket(f *os.File, segment MarketSegment, f
 	}
 
 	book := newOrderBookWithPublisher(engine.engineID, segment.MarketID, engine.publishTrader)
-	book.Restore(&snap)
+	if err := book.Restore(&snap); err != nil {
+		return fmt.Errorf("restore market %s: %w", segment.MarketID, err)
+	}
 	engine.orderbooks[segment.MarketID] = book
 	return nil
 }
@@ -639,7 +641,9 @@ func (engine *MatchingEngine) handleUserEvent(req *protocol.UserEventRequest) {
 	}
 
 	// Create and Publish Log. A user event moves no depth, so its depth version is 0.
-	log := NewUserEventLog(
+	engine.batch.reclaim()
+	fillUserEventLog(
+		engine.batch.nextLog(),
 		req.CommandID,
 		engine.engineID,
 		req.UserID,
@@ -650,8 +654,6 @@ func (engine *MatchingEngine) handleUserEvent(req *protocol.UserEventRequest) {
 	)
 
 	// Publish via the shared publishTrader
-	engine.batch.reclaim()
-	engine.batch.Logs = append(engine.batch.Logs, log)
 	engine.publishTrader.Publish(engine.batch.Logs)
 }
 
@@ -672,7 +674,9 @@ func (engine *MatchingEngine) rejectRequest(req any, reason protocol.RejectReaso
 	if !ok {
 		return
 	}
-	log := NewRejectLog(
+	engine.batch.reclaim()
+	fillRejectLog(
+		engine.batch.nextLog(),
 		0,
 		base.CommandID,
 		engine.engineID,
@@ -682,8 +686,6 @@ func (engine *MatchingEngine) rejectRequest(req any, reason protocol.RejectReaso
 		reason,
 		base.Timestamp,
 	)
-	engine.batch.reclaim()
-	engine.batch.Logs = append(engine.batch.Logs, log)
 	engine.publishTrader.Publish(engine.batch.Logs)
 }
 

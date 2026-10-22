@@ -234,7 +234,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// Create fresh new order book and restore
 		newBook := match.NewOrderBook("BTC-USDT")
-		newBook.Restore(snap)
+		require.NoError(t, newBook.Restore(snap))
 
 		depth := newBook.GetDepth(10)
 		require.Len(t, depth.Bids, 1)

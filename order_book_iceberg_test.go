@@ -6,6 +6,7 @@ import (
 
 	"github.com/quagmt/udecimal"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/0x5487/matching-engine/protocol"
 )
@@ -360,7 +361,7 @@ func TestIceberg_SnapshotRestore(t *testing.T) {
 	// 3. Create a new order book and restore from snapshot
 	publishTrader2 := NewMemoryPublishLog()
 	orderBook2 := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader2)
-	orderBook2.Restore(snapshot)
+	require.NoError(t, orderBook2.Restore(snapshot))
 
 	// 4. Verify restored state
 	depth2 := orderBook2.depth(1)

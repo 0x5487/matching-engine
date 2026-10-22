@@ -103,7 +103,9 @@ func main() {
 
 	snapshot := book.Snapshot()
 	restoredBook := match.NewOrderBook("BTC-USDT")
-	restoredBook.Restore(snapshot)
+	if err := restoredBook.Restore(snapshot); err != nil {
+		panic(err)
+	}
 }
 ```
 
@@ -302,6 +304,7 @@ decoded, err := protocol.UnmarshalRequest(data)
   - **Asynchronous Mode (`engine.PlaceOrderAsync`, etc.)**: Enqueues work into the Disruptor MPSC ring buffer. A returned `error` means enqueue failure, not business rejection.
 - Every request must carry an upstream-assigned non-empty `CommandID`. Engine helpers reject empty command IDs before enqueue.
 - Business-level failures are emitted as `OrderBookLog` entries with `Type == protocol.LogTypeReject`.
+- **Canonical price levels**: `100`, `100.0` and `100.00` are one level. The book keys each price by its canonical value (the 128-bit coefficient with trailing zeros removed) and computes that key once when the order enters, at placement or amend. A price whose coefficient needs more than 128 bits has no such key; `PlaceOrder` and `AmendOrder` refuse it with `invalid_payload` before the book or the depth version moves. Keep prices within that range and write them without a huge run of trailing zeros. A snapshot containing a price the book now refuses is not restorable; discard it and rebuild from the command log.
 - Requests sent to a missing market generate a reject event with `RejectReasonMarketNotFound`.
 - Unknown query types will return `ErrUnknownQuery` through the `Future.Wait()` call.
 - The `Query()` method uses a `*protocol.Query` request and returns `ErrNotFound` immediately when the market does not exist.
@@ -400,7 +403,7 @@ could have filled, and lets one holder's dust refuse every order behind it.
 
 Implement `Publisher` interface to handle order book events.
 
-`Publish` **must not** retain anything it is given. The logs stay valid until the next call on the book that produced them (or the engine's next event), and that call reclaims them: the logs are zeroed and returned to a `sync.Pool`. A log that is read after that point reads recycled memory — usually zeros. `Publish` receives only `[]*OrderBookLog`, not the `*LogBatch`, so an implementation cannot reclaim the logs itself and never needs to.
+`Publish` **must not** retain anything it is given. The logs stay valid until the next call on the book that produced them (or the engine's next event), and that call reclaims them: the logs are zeroed and their storage is reused for the next call's logs. A log that is read after that point reads recycled memory — usually zeros. `Publish` receives only `[]*OrderBookLog`, not the `*LogBatch`, so an implementation cannot reclaim the logs itself and never needs to.
 
 If the logs are needed beyond the call — for a channel, a goroutine, or a queue — copy them before returning:
 
@@ -412,7 +415,7 @@ type MyHandler struct {
 
 func (h *MyHandler) Publish(logs []*match.OrderBookLog) {
 	for _, log := range logs {
-		copyLog := *log // copy before returning; the original is recycled on return
+		copyLog := *log // copy before returning; the original is reused on the book's next call
 		h.mu.Lock()
 		h.kept = append(h.kept, copyLog)
 		h.mu.Unlock()
@@ -482,9 +485,13 @@ For custom storage layers, Raft state machines, or embedding into external snaps
 // 1. Capture in-memory snapshot
 snapshot := book.Snapshot()
 
-// 2. Restore state into a new OrderBook instance
+// 2. Restore state into a new OrderBook instance. Restore checks every order
+// first: a snapshot it cannot hold (a price beyond 128 coefficient bits) returns
+// an error wrapping ErrInvalidParam and leaves the book as it was.
 restoredBook := match.NewOrderBook("BTC-USDT")
-restoredBook.Restore(snapshot)
+if err := restoredBook.Restore(snapshot); err != nil {
+	return err
+}
 ```
 
 #### 2. MatchingEngine (Disk-based Multi-Market Snapshot)

@@ -49,7 +49,12 @@ func (b *DepthDeltaBuilder) Add(log *OrderBookLog) {
 		return
 	}
 	b.seq = log.SeqID
-	key := priceKeyOf(change.Price)
+	key, ok := priceKeyOf(change.Price)
+	if !ok {
+		// The book refuses a price without a key at entry, so a log it produced
+		// always has one. Skipping it would leave the delta short a level.
+		panic("matching-engine: depth change at a price with no canonical key: " + change.Price.String())
+	}
 	if change.Side == Buy {
 		b.bids[key] = change.Price
 	} else {

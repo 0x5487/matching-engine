@@ -460,7 +460,7 @@ func TestDepthLogSnapshotWithRestingIceberg(t *testing.T) {
 	depth := h.book.GetDepth(dlDepthLimit)
 
 	restored := NewOrderBook(dlMarket, WithPublisher(NewDiscardPublishLog()))
-	restored.Restore(snap)
+	require.NoError(t, restored.Restore(snap))
 	ab := NewAggregatedBook()
 	require.NoError(t, ab.ApplySnapshot(snapshotFromDepth(t, h.book.SeqID(), depth.Asks, depth.Bids)))
 	h.book, h.ab = restored, ab

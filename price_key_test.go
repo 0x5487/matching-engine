@@ -8,17 +8,10 @@ import (
 )
 
 // TestPriceKeyIsTheSameForEqualValues: the map key of a price depends only on its
-// value. Trailing zeros, and a coefficient too large for 128 bits, do not change it.
+// value. Trailing zeros do not change it.
 func TestPriceKeyIsTheSameForEqualValues(t *testing.T) {
 	t.Parallel()
 
-	const (
-		hugeInt       = "1000000000000000000000000000000000000000000001" // 46 digits, past 128 bits
-		hugeIntZeros  = "1000000000000000000000000000000000000000000001.000000"
-		hugeMinusOne  = "1000000000000000000000000000000000000000000000"
-		wideWrittenIn = "1000000000000000000000000000000.0000000000000000000" // 49-digit coefficient, value 10^30
-		wideFits      = "1000000000000000000000000000000"                     // same value, fits 128 bits
-	)
 	cases := []struct {
 		name string
 		a, b string
@@ -29,20 +22,37 @@ func TestPriceKeyIsTheSameForEqualValues(t *testing.T) {
 		{"one digit apart", "100", "100.1", false},
 		{"same digits, different scale", "0.1", "0.01", false},
 		{"zero written two ways", "0", "0.00", true},
-		{"a huge price and its trailing-zero form", hugeInt, hugeIntZeros, true},
-		{"two different huge prices", hugeInt, hugeMinusOne, false},
-		{"a value above 128 bits written wide and the same value that fits", wideWrittenIn, wideFits, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := priceKeyOf(udecimal.MustParse(tc.a))
-			b := priceKeyOf(udecimal.MustParse(tc.b))
+			a, ok := priceKeyOf(udecimal.MustParse(tc.a))
+			require.True(t, ok)
+			b, ok := priceKeyOf(udecimal.MustParse(tc.b))
+			require.True(t, ok)
 			if tc.same {
 				require.Equal(t, a, b, "%s and %s are one price", tc.a, tc.b)
 			} else {
 				require.NotEqual(t, a, b, "%s and %s are different prices", tc.a, tc.b)
 			}
+		})
+	}
+}
+
+// TestPriceKeyRefusesBeyond128Bits: a coefficient udecimal keeps in a big.Int has
+// no exact key in the priceKey struct, so it is refused rather than keyed by text.
+func TestPriceKeyRefusesBeyond128Bits(t *testing.T) {
+	t.Parallel()
+
+	for _, price := range []string{
+		"1000000000000000000000000000000000000000000001", // 46 digits
+		"1000000000000000000000000000000000000000000001.000000",
+		"1000000000000000000000000000000.0000000000000000000", // wide, canonical value fits, written form does not
+	} {
+		t.Run(price, func(t *testing.T) {
+			t.Parallel()
+			_, ok := priceKeyOf(udecimal.MustParse(price))
+			require.False(t, ok, "%s has no 128-bit key", price)
 		})
 	}
 }
@@ -53,8 +63,10 @@ func TestPriceKeyAllocatesNothingWithinRange(t *testing.T) {
 	price := udecimal.MustParse("100.2500")
 	var sink priceKey
 	allocs := testing.AllocsPerRun(1000, func() {
-		sink = priceKeyOf(price)
+		sink, _ = priceKeyOf(price)
 	})
 	require.Zero(t, allocs)
-	require.Equal(t, priceKeyOf(udecimal.MustParse("100.25")), sink)
+	want, ok := priceKeyOf(udecimal.MustParse("100.25"))
+	require.True(t, ok)
+	require.Equal(t, want, sink)
 }

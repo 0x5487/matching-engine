@@ -12,23 +12,63 @@ import (
 //
 // A book returns its own batch from PlaceOrder, CancelOrder and AmendOrder. The
 // batch and the logs in it are valid until the next call on the same book, which
-// reclaims them when it starts: those logs go back to the pool and the batch is
-// emptied. A caller that keeps a log, or the Logs slice, past that next call reads
-// logs that now belong to another call. The same rule covers a Publisher (see
-// Publisher): copy inside Publish.
+// reclaims them when it starts: the batch is emptied and the storage it points
+// into is zeroed for reuse. A caller that keeps a log, or the Logs slice, past
+// that next call reads storage that now belongs to another call. The same rule
+// covers a Publisher (see Publisher): copy inside Publish.
 type LogBatch struct {
 	Logs []*OrderBookLog
+	// storage is the batch's own value array; Logs points into it. It grows as a
+	// call produces more logs and is reused by later calls, so the book needs no
+	// pool to recycle its own logs. Entry i of storage is the log behind Logs[i].
+	storage []OrderBookLog
 }
 
-// reclaim returns the logs the batch holds to the log pool and empties the batch,
-// keeping its slice for the next call. Each book calls it when a call starts, and
-// the engine calls it before it reuses its own batch.
+// reclaim zeroes the logs the batch used and empties it, keeping the storage for
+// the next call. Each book calls it when a call starts, and the engine calls it
+// before it reuses its own batch.
 func (b *LogBatch) reclaim() {
-	for _, log := range b.Logs {
-		releaseBookLog(log)
+	for i := range b.storage {
+		b.storage[i] = OrderBookLog{}
 	}
 	b.Logs = b.Logs[:0]
+	b.storage = b.storage[:0]
 }
+
+// nextLog returns the batch's next log, ready to fill. The returned pointer is
+// owned by the batch and stays valid until the next reclaim.
+func (b *LogBatch) nextLog() *OrderBookLog {
+	n := len(b.storage)
+	if n == cap(b.storage) {
+		b.growLogs(n)
+	}
+	b.storage = b.storage[:n+1]
+	log := &b.storage[n]
+	b.Logs = append(b.Logs, log)
+	return log
+}
+
+// growLogs reallocates the value storage and repoints the logs already in the
+// batch, because growing moves them. It runs only when a call produces more logs
+// than any earlier call did.
+func (b *LogBatch) growLogs(n int) {
+	capacity := max(initialLogCapacity, logGrowthFactor*cap(b.storage))
+	logs := make([]OrderBookLog, n, capacity)
+	copy(logs, b.storage)
+	ptrs := make([]*OrderBookLog, n, capacity)
+	for i := range ptrs {
+		ptrs[i] = &logs[i]
+	}
+	b.storage, b.Logs = logs, ptrs
+}
+
+// initialLogCapacity is the first size of a batch's storage. It covers a typical
+// order or sweep without a second allocation. logGrowthFactor doubles it when a
+// call produces more logs than any earlier call did.
+const (
+	initialLogCapacity = 16
+	logGrowthFactor    = 2
+)
 
 // OrderBookLog represents a single event in the order book's history.
 // OrderBookLog is one thing the order book did. Only depth-changing events
@@ -98,21 +138,6 @@ type OrderBookLog struct {
 	EventType    string                `json:"event_type,omitempty"` // For Admin/User events
 	Data         []byte                `json:"data,omitempty"`       // For User events
 	Timestamp    int64                 `json:"timestamp"`
-}
-
-var bookLogPool = sync.Pool{
-	New: func() any {
-		return &OrderBookLog{}
-	},
-}
-
-func acquireBookLog() *OrderBookLog {
-	return bookLogPool.Get().(*OrderBookLog) //nolint:revive,forcetypeassert
-}
-
-func releaseBookLog(log *OrderBookLog) {
-	*log = OrderBookLog{}
-	bookLogPool.Put(log)
 }
 
 // Publisher is the interface for receiving order book logs.
@@ -208,7 +233,22 @@ func NewOpenLog(
 	orderType OrderType,
 	timestamp int64,
 ) *OrderBookLog {
-	log := acquireBookLog()
+	return fillOpenLog(&OrderBookLog{}, seqID, commandID, engineID, marketID, orderID, userID, side,
+		price, visible, remaining, orderType, timestamp)
+}
+
+//nolint:revive // argument-limit
+func fillOpenLog(
+	log *OrderBookLog,
+	seqID uint64,
+	commandID, engineID, marketID string,
+	orderID string,
+	userID uint64,
+	side Side,
+	price, visible, remaining udecimal.Decimal,
+	orderType OrderType,
+	timestamp int64,
+) *OrderBookLog {
 	log.SeqID = seqID
 	log.CommandID = commandID
 	log.EngineID = engineID
@@ -243,7 +283,26 @@ func NewMatchLog(
 	matchSize udecimal.Decimal,
 	timestamp int64,
 ) *OrderBookLog {
-	log := acquireBookLog()
+	return fillMatchLog(&OrderBookLog{}, seqID, commandID, engineID, tradeID, marketID, takerID, takerUserID,
+		takerSide, takerType, maker, price, matchSize, timestamp)
+}
+
+//nolint:revive // argument-limit
+func fillMatchLog(
+	log *OrderBookLog,
+	seqID uint64,
+	commandID, engineID string,
+	tradeID uint64,
+	marketID string,
+	takerID string,
+	takerUserID uint64,
+	takerSide Side,
+	takerType OrderType,
+	maker *Order,
+	price udecimal.Decimal,
+	matchSize udecimal.Decimal,
+	timestamp int64,
+) *OrderBookLog {
 	log.SeqID = seqID
 	log.CommandID = commandID
 	log.EngineID = engineID
@@ -276,7 +335,22 @@ func NewCancelLog(
 	orderType OrderType,
 	timestamp int64,
 ) *OrderBookLog {
-	log := acquireBookLog()
+	return fillCancelLog(&OrderBookLog{}, seqID, commandID, engineID, marketID, orderID, userID, side, price,
+		remaining, orderType, timestamp)
+}
+
+//nolint:revive // argument-limit
+func fillCancelLog(
+	log *OrderBookLog,
+	seqID uint64,
+	commandID, engineID, marketID string,
+	orderID string,
+	userID uint64,
+	side Side,
+	price, remaining udecimal.Decimal,
+	orderType OrderType,
+	timestamp int64,
+) *OrderBookLog {
 	log.SeqID = seqID
 	log.CommandID = commandID
 	log.EngineID = engineID
@@ -309,7 +383,24 @@ func NewAmendLog(
 	orderType OrderType,
 	timestamp int64,
 ) *OrderBookLog {
-	log := acquireBookLog()
+	return fillAmendLog(&OrderBookLog{}, seqID, commandID, engineID, marketID, orderID, userID, side, price,
+		remaining, oldPrice, oldRemaining, orderType, timestamp)
+}
+
+//nolint:revive // argument-limit
+func fillAmendLog(
+	log *OrderBookLog,
+	seqID uint64,
+	commandID, engineID, marketID string,
+	orderID string,
+	userID uint64,
+	side Side,
+	price, remaining udecimal.Decimal,
+	oldPrice udecimal.Decimal,
+	oldRemaining udecimal.Decimal,
+	orderType OrderType,
+	timestamp int64,
+) *OrderBookLog {
 	log.SeqID = seqID
 	log.CommandID = commandID
 	log.EngineID = engineID
@@ -338,7 +429,19 @@ func NewRejectLog(
 	reason protocol.RejectReason,
 	timestamp int64,
 ) *OrderBookLog {
-	log := acquireBookLog()
+	return fillRejectLog(&OrderBookLog{}, seqID, commandID, engineID, marketID, orderID, userID, reason, timestamp)
+}
+
+//nolint:revive // argument-limit
+func fillRejectLog(
+	log *OrderBookLog,
+	seqID uint64,
+	commandID, engineID, marketID string,
+	orderID string,
+	userID uint64,
+	reason protocol.RejectReason,
+	timestamp int64,
+) *OrderBookLog {
 	log.SeqID = seqID
 	log.CommandID = commandID
 	log.EngineID = engineID
@@ -361,7 +464,19 @@ func NewUserEventLog(
 	data []byte,
 	timestamp int64,
 ) *OrderBookLog {
-	log := acquireBookLog()
+	return fillUserEventLog(&OrderBookLog{}, commandID, engineID, userID, eventType, key, data, timestamp)
+}
+
+//nolint:revive // argument-limit
+func fillUserEventLog(
+	log *OrderBookLog,
+	commandID, engineID string,
+	userID uint64,
+	eventType string,
+	key string,
+	data []byte,
+	timestamp int64,
+) *OrderBookLog {
 	log.CommandID = commandID
 	log.EngineID = engineID
 	log.Type = protocol.LogTypeUser
@@ -381,7 +496,18 @@ func NewAdminLog(
 	eventType string,
 	timestamp int64,
 ) *OrderBookLog {
-	log := acquireBookLog()
+	return fillAdminLog(&OrderBookLog{}, seqID, commandID, engineID, marketID, userID, eventType, timestamp)
+}
+
+//nolint:revive // argument-limit
+func fillAdminLog(
+	log *OrderBookLog,
+	seqID uint64,
+	commandID, engineID, marketID string,
+	userID uint64,
+	eventType string,
+	timestamp int64,
+) *OrderBookLog {
 	log.SeqID = seqID
 	log.CommandID = commandID
 	log.EngineID = engineID

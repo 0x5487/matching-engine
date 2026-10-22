@@ -464,7 +464,7 @@ func (r *dlDiffRun) snapshotAndRestore() {
 	r.t.Helper()
 	snap := r.active.Snapshot()
 	restored := NewOrderBook(dlMarket, WithPublisher(NewDiscardPublishLog()))
-	restored.Restore(snap)
+	require.NoError(r.t, restored.Restore(snap))
 
 	depth := r.active.GetDepth(dlDepthLimit)
 	ab := NewAggregatedBook()

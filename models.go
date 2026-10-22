@@ -72,6 +72,12 @@ type Order struct {
 	// amend does not change it.
 	FilledSize udecimal.Decimal `json:"filled_size,omitzero"`
 
+	// key is the canonical key of Price, computed once when the order enters the
+	// book (PlaceOrder, AmendOrder or Restore). Insert, remove and resize use it so
+	// the price is not keyed again on every lookup.
+	key    priceKey
+	keySet bool
+
 	// Intrusive linked list pointers (ignored by JSON)
 	next *Order
 	prev *Order

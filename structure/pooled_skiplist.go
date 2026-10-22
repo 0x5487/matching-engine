@@ -32,6 +32,11 @@ type SkiplistNode struct {
 	Forward [SkiplistMaxLevel]int32 // Forward pointers (fixed size for pooling)
 	Price   udecimal.Decimal        // Key
 	Level   int32                   // Actual level of this node (1 to MaxLevel)
+	// Value is what the caller keeps with this price (InsertValue), handed back by
+	// MinValue and SkiplistIterator.Value so a caller needs no second lookup by
+	// price. Nil for a price inserted with Insert, and cleared when the node is
+	// freed so the arena keeps nothing alive.
+	Value any
 }
 
 // SkiplistOptions configures the pooled skiplist behavior.
@@ -109,6 +114,13 @@ func NewPooledSkiplistWithOptions(
 // Returns true if inserted, false if already exists.
 // Returns error if max capacity is reached.
 func (sl *PooledSkiplist) Insert(price udecimal.Decimal) (bool, error) {
+	return sl.InsertValue(price, nil)
+}
+
+// InsertValue inserts a price with the value kept for it. It returns false, and
+// leaves the stored value as it was, when the price already exists. It returns an
+// error if max capacity is reached.
+func (sl *PooledSkiplist) InsertValue(price udecimal.Decimal, value any) (bool, error) {
 	var update [SkiplistMaxLevel]int32
 	x := sl.head
 
@@ -151,6 +163,7 @@ func (sl *PooledSkiplist) Insert(price udecimal.Decimal) (bool, error) {
 	}
 	sl.nodes[newNode].Price = price
 	sl.nodes[newNode].Level = newLevel
+	sl.nodes[newNode].Value = value
 
 	for i := range newLevel {
 		sl.nodes[newNode].Forward[i] = sl.nodes[update[i]].Forward[i]
@@ -165,6 +178,16 @@ func (sl *PooledSkiplist) Insert(price udecimal.Decimal) (bool, error) {
 // Use only when you're certain capacity won't be exceeded.
 func (sl *PooledSkiplist) MustInsert(price udecimal.Decimal) bool {
 	inserted, err := sl.Insert(price)
+	if err != nil {
+		panic(err)
+	}
+	return inserted
+}
+
+// MustInsertValue is like InsertValue but panics on error.
+// Use only when you're certain capacity won't be exceeded.
+func (sl *PooledSkiplist) MustInsertValue(price udecimal.Decimal, value any) bool {
+	inserted, err := sl.InsertValue(price, value)
 	if err != nil {
 		panic(err)
 	}
@@ -241,6 +264,15 @@ func (sl *PooledSkiplist) Min() (udecimal.Decimal, bool) {
 		return udecimal.Zero, false
 	}
 	return sl.nodes[x].Price, true
+}
+
+// MinValue returns the minimum price and the value kept for it.
+func (sl *PooledSkiplist) MinValue() (udecimal.Decimal, any, bool) {
+	x := sl.nodes[sl.head].Forward[0]
+	if x == NullIndex {
+		return udecimal.Zero, nil, false
+	}
+	return sl.nodes[x].Price, sl.nodes[x].Value, true
 }
 
 // DeleteMin removes and returns the minimum price.
@@ -380,6 +412,7 @@ func (sl *PooledSkiplist) alloc() (int32, error) {
 
 // free returns a node to the free list.
 func (sl *PooledSkiplist) free(idx int32) {
+	sl.nodes[idx].Value = nil
 	sl.nodes[idx].Forward[0] = sl.freeHead
 	sl.freeHead = idx
 }
@@ -409,4 +442,10 @@ func (it *SkiplistIterator) Next() {
 // Only valid when Valid() returns true.
 func (it *SkiplistIterator) Price() udecimal.Decimal {
 	return it.sl.nodes[it.current].Price
+}
+
+// Value returns the value kept for the price at the current iterator position.
+// Only valid when Valid() returns true.
+func (it *SkiplistIterator) Value() any {
+	return it.sl.nodes[it.current].Value
 }

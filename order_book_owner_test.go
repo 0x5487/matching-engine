@@ -270,7 +270,7 @@ func TestSnapshotBetweenTwoFillsRestoresTheSameLogs(t *testing.T) {
 	placeCopy(t, live, routedPlace("taker-1", 101, Buy, 100, 3, 9))
 
 	restored := NewOrderBook("BTC-USDT")
-	restored.Restore(live.Snapshot())
+	require.NoError(t, restored.Restore(live.Snapshot()))
 
 	want := placeCopy(t, live, routedPlace("taker-2", 102, Buy, 100, 4, 8))
 	got := placeCopy(t, restored, routedPlace("taker-2", 102, Buy, 100, 4, 8))

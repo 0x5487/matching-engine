@@ -577,7 +577,9 @@ func BenchmarkSyncS8_Restore(b *testing.B) {
 		},
 		func(n int) {
 			for j := range n {
-				restored[j].Restore(snap)
+				if err := restored[j].Restore(snap); err != nil {
+					b.Fatal(err)
+				}
 			}
 			lastN = n
 		},

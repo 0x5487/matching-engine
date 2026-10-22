@@ -1062,7 +1062,7 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 
 		// Create a NEW OrderBook and Restore
 		restoredBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", NewMemoryPublishLog())
-		restoredBook.Restore(snap)
+		require.NoError(t, restoredBook.Restore(snap))
 
 		assert.Equal(t, int64(1), restoredBook.bidQueue.orderCount())
 		assert.Equal(t, int64(1), restoredBook.askQueue.orderCount())

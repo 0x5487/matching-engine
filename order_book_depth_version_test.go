@@ -386,7 +386,7 @@ func TestSnapshotCarriesDepthVersion(t *testing.T) {
 	assert.Equal(t, book.SeqID(), snap.SeqID)
 
 	restored := depthVersionBook(depthVersionMarket)
-	restored.Restore(snap)
+	require.NoError(t, restored.Restore(snap))
 	assert.Equal(t, book.SeqID(), restored.SeqID(),
 		"a restored book resumes the version it was snapshotted at")
 

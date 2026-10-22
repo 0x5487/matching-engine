@@ -101,7 +101,7 @@ func TestFOKCountsIcebergHiddenSize(t *testing.T) {
 		h := newDLHarness(t)
 		h.place("ice", Sell, 100, 10, 2)
 		restored := NewOrderBook(dlMarket, WithPublisher(NewDiscardPublishLog()))
-		restored.Restore(h.book.Snapshot())
+		require.NoError(t, restored.Restore(h.book.Snapshot()))
 		h.book = restored
 		reason, filled := fokRun(t, h, "fok", 100, 5)
 		require.Empty(t, reason)
