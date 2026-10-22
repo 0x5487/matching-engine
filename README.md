@@ -363,6 +363,15 @@ that manage books themselves.
 
 Only a market order reads `QuoteSize`. A `Limit`, `IOC`, `FOK` or `PostOnly` order is sized by `Size` alone, and a `QuoteSize` on it is ignored.
 
+A fill never crosses its order's price rule. The maker always fills at exactly
+its own resting price. A limit taker (limit GTC, IOC or FOK) fills at that price
+only when it is no worse than its limit: a buy at or below it, a sell at or above
+it. A market order's `Price`, when non-zero, is its protection price and bounds
+the fill the same way. An amended order's new price is the one that counts. The
+tests pin this for every order type, including post-only and iceberg makers,
+market orders by size and by quote, several levels, partial fills and an amended
+price.
+
 ### Step Size
 
 `StepSize` is the unit of account for the base asset. A base balance has to be a
