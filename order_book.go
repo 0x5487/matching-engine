@@ -589,6 +589,16 @@ func (book *OrderBook) OrderCount() int {
 	return int(book.bidQueue.orderCount() + book.askQueue.orderCount())
 }
 
+// DepthCount is how many price levels rest on side: one per distinct price, however many orders queue there. It reads the
+// count the queue keeps, so it does not allocate or walk the book. It is for a metrics reader that needs the size of the
+// book without holding a second copy of it.
+func (book *OrderBook) DepthCount(side Side) int {
+	if side == Sell {
+		return int(book.askQueue.depthCount())
+	}
+	return int(book.bidQueue.depthCount())
+}
+
 // copyOrder returns the order's state without its list pointers, which mean nothing outside the book.
 func copyOrder(o *Order) Order {
 	c := *o

@@ -2,6 +2,7 @@
 
 ## [unschedule]
 
+- feature: `OrderBook.DepthCount(side)` is how many price levels rest on one side: one per distinct price, however many orders queue there. It reads the count the queue keeps, so it does not allocate or walk the book. A caller that needs the size of a book (a metrics reader) takes it from the book and keeps no second copy.
 - test: fills are pinned to the order price rule. For limit GTC, IOC, FOK, post-only, iceberg (maker and taker), and market orders by size and by quote, a maker fills at exactly its resting price and a taker fills no worse than its limit or a market order's protection price, across several levels, partial fills and an amended price. No API change.
 - perf: the book recycles its own logs. `LogBatch` keeps a reusable value array of `OrderBookLog` and `Logs` points into it; `reclaim` zeroes only the logs the previous call used and keeps the storage. The matching hot path no longer gets and puts every log through a global `sync.Pool`. The `Publisher` ownership contract is unchanged: the logs are valid until the next call on that book, which reclaims and reuses them.
 - perf: a price's canonical key is computed once when the order enters the book and kept on the order; insert, remove and resize read it instead of rebuilding it from the price on every lookup. `priceKey` is now only the trimmed 128-bit coefficient, its scale and its sign, with no string, so map hashing stays on the fast path. `LevelSize` keys the price it is given once per call.
