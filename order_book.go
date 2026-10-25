@@ -381,24 +381,32 @@ func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (CancelResu
 		res.Remaining = order.Size.Add(order.HiddenSize)
 	}
 	if req.Timestamp <= 0 || req.OrderID == "" {
-		res.Batch, _ = book.rejectCall(
+		batch, err := book.rejectCall(
 			req.CommandID,
 			req.OrderID,
 			req.UserID,
 			protocol.RejectReasonInvalidPayload,
 			req.Timestamp,
 		)
+		if err != nil {
+			return CancelResult{}, err
+		}
+		res.Batch = batch
 		return res, nil
 	}
 
 	if !found || order.UserID != req.UserID {
-		res.Batch, _ = book.rejectCall(
+		batch, err := book.rejectCall(
 			req.CommandID,
 			req.OrderID,
 			req.UserID,
 			protocol.RejectReasonOrderNotFound,
 			req.Timestamp,
 		)
+		if err != nil {
+			return CancelResult{}, err
+		}
+		res.Batch = batch
 		return res, nil
 	}
 
