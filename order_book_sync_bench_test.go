@@ -228,7 +228,7 @@ func BenchmarkSyncS1_PlaceResting(b *testing.B) {
 	syncBenchRun(b, syncBenchChunk,
 		func(_ int) {
 			for j := range prev {
-				batch, err := book.CancelOrder(cancels[j])
+				batch, err := cancelBatch(book, cancels[j])
 				if !syncBenchOK(batch, err, protocol.LogTypeCancel) {
 					b.Fatalf("refill: cancel %d did not find its order", j)
 				}
@@ -375,7 +375,7 @@ func BenchmarkSyncS4_CancelDeep(b *testing.B) {
 		},
 		func(n int) {
 			for j := range n {
-				batch, err := book.CancelOrder(cancels[order[(start+j)%total]])
+				batch, err := cancelBatch(book, cancels[order[(start+j)%total]])
 				if !syncBenchOK(batch, err, protocol.LogTypeCancel) {
 					bad++
 				}
@@ -661,7 +661,7 @@ func BenchmarkSyncMixed(b *testing.B) {
 			if !syncBenchOK(batch, err, protocol.LogTypeOpen) {
 				bad++
 			}
-			batch, err = book.CancelOrder(restCancel)
+			batch, err = cancelBatch(book, restCancel)
 			if !syncBenchOK(batch, err, protocol.LogTypeCancel) {
 				bad++
 			}

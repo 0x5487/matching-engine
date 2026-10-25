@@ -138,7 +138,7 @@ func TestRemainingIsTheOrdersTotalAfterEveryCall(t *testing.T) {
 				case choice < 7:
 					i := rng.IntN(len(resting))
 					id := resting[i]
-					batch, err := book.CancelOrder(&protocol.CancelOrderRequest{BaseCommand: next(), OrderID: id})
+					batch, err := cancelBatch(book, &protocol.CancelOrderRequest{BaseCommand: next(), OrderID: id})
 					require.NoError(t, err)
 					model.apply(batch.Logs)
 					resting = append(resting[:i], resting[i+1:]...)

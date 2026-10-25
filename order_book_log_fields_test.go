@@ -83,7 +83,7 @@ func placeLogOrder(orderID string, side Side, typ OrderType, price, size, visibl
 func cancelLogOrder(orderID string) fieldCall {
 	return func(t *testing.T, book *OrderBook) *LogBatch {
 		t.Helper()
-		batch, err := book.CancelOrder(&protocol.CancelOrderRequest{
+		batch, err := cancelBatch(book, &protocol.CancelOrderRequest{
 			BaseCommand: fieldsBase("cancel-" + orderID),
 			OrderID:     orderID,
 		})

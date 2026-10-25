@@ -260,7 +260,7 @@ func TestCancelAfterPartialFill(t *testing.T) {
 	require.Len(t, batch.Logs, 1)
 	require.Equal(t, protocol.LogTypeMatch, batch.Logs[0].Type)
 
-	cancel, err := book.CancelOrder(&protocol.CancelOrderRequest{
+	cancel, err := cancelBatch(book, &protocol.CancelOrderRequest{
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-cancel", MarketID: book.marketID, UserID: 1, Timestamp: 3,
 		},

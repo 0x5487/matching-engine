@@ -89,7 +89,7 @@ func TestBookBatch_EachCallHoldsOnlyItsOwnLogs(t *testing.T) {
 	requireOnlyCommand(t, third.Logs, "cmd-r1")
 	require.Equal(t, protocol.LogTypeOpen, third.Logs[0].Type)
 
-	cancel, err := book.CancelOrder(batchCancel(batchMarket, "r1", 4))
+	cancel, err := cancelBatch(book, batchCancel(batchMarket, "r1", 4))
 	require.NoError(t, err)
 	requireOnlyCommand(t, cancel.Logs, "cmd-cancel-r1")
 	require.Equal(t, protocol.LogTypeCancel, cancel.Logs[0].Type)
@@ -119,7 +119,7 @@ func TestBookBatch_TwoBooksKeepTheirOwnBatches(t *testing.T) {
 	requireOnlyCommand(t, bRest.Logs, "cmd-b1")
 	require.Equal(t, "b1", bRest.Logs[0].OrderID)
 
-	bCancel, err := b.CancelOrder(batchCancel(marketB, "b1", 3))
+	bCancel, err := cancelBatch(b, batchCancel(marketB, "b1", 3))
 	require.NoError(t, err)
 	requireOnlyCommand(t, bCancel.Logs, "cmd-cancel-b1")
 }
@@ -182,7 +182,7 @@ func TestBookBatch_RejectDoesNotLeakIntoNextCall(t *testing.T) {
 			return book.PlaceOrder(batchPlace(batchMarket, "bad", protocol.SideBuy, 0, 1))
 		}},
 		{"cancel not found", func(book *OrderBook) (*LogBatch, error) {
-			return book.CancelOrder(batchCancel(batchMarket, "nope", 1))
+			return cancelBatch(book, batchCancel(batchMarket, "nope", 1))
 		}},
 		{"amend not found", func(book *OrderBook) (*LogBatch, error) {
 			return book.AmendOrder(&protocol.AmendOrderRequest{
@@ -317,7 +317,7 @@ func TestBooksOwnTheirBatchesAcrossGoroutines(t *testing.T) {
 				if !assert.Len(t, placed.Logs, 1) || !assert.Equal(t, "cmd-"+id, placed.Logs[0].CommandID) {
 					return
 				}
-				canceled, err := book.CancelOrder(batchCancel(market, id, int64(r+1)))
+				canceled, err := cancelBatch(book, batchCancel(market, id, int64(r+1)))
 				if err != nil {
 					t.Errorf("cancel %s on %s: %v", id, market, err)
 					return
@@ -382,7 +382,7 @@ func TestSyncCalls_AllocsDoNotGrow(t *testing.T) {
 		}
 		i := 0
 		allocs := testing.AllocsPerRun(runs, func() {
-			_, _ = book.CancelOrder(cancels[i])
+			_, _ = cancelBatch(book, cancels[i])
 			i++
 		})
 		require.Zero(t, allocs, "CancelOrder (before: 3)")

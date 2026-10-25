@@ -105,7 +105,7 @@ func TestDepthDeltaSpansSeveralSDKCalls(t *testing.T) {
 
 	for _, id := range []string{"a", "b", "c"} {
 		h.collect(func(b *OrderBook) (*LogBatch, error) {
-			return b.CancelOrder(&protocol.CancelOrderRequest{BaseCommand: h.base(), OrderID: id})
+			return cancelBatch(b, &protocol.CancelOrderRequest{BaseCommand: h.base(), OrderID: id})
 		})
 	}
 	var out protocol.DepthDelta
@@ -128,7 +128,7 @@ func TestDepthDeltaBatchFormSpansCalls(t *testing.T) {
 
 	builder := NewDepthDeltaBuilder()
 	for _, id := range []string{"a", "b"} {
-		batch, err := h.book.CancelOrder(&protocol.CancelOrderRequest{BaseCommand: h.base(), OrderID: id})
+		batch, err := cancelBatch(h.book, &protocol.CancelOrderRequest{BaseCommand: h.base(), OrderID: id})
 		require.NoError(t, err)
 		builder.AddBatch(batch.Logs)
 	}

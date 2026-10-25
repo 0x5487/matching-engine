@@ -26,7 +26,7 @@ func cancelDepthTest(t *testing.T, book *OrderBook, id string) {
 	req := newCancelCmd(id)
 	req.MarketID = book.marketID
 	req.Timestamp = 1
-	_, err := book.CancelOrder(req)
+	_, err := cancelBatch(book, req)
 	require.NoError(t, err)
 }
 

@@ -125,7 +125,7 @@ func (h *dlHarness) amend(id string, newPrice, newSize int64) []OrderBookLog {
 func (h *dlHarness) cancel(id string) []OrderBookLog {
 	h.t.Helper()
 	req := &protocol.CancelOrderRequest{BaseCommand: h.base(), OrderID: id}
-	return h.apply(func(b *OrderBook) (*LogBatch, error) { return b.CancelOrder(req) })
+	return h.apply(func(b *OrderBook) (*LogBatch, error) { return cancelBatch(b, req) })
 }
 
 // snapshotFromDepth turns a book's depth into the snapshot ApplySnapshot takes. The

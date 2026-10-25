@@ -147,7 +147,7 @@ func (c dlDiffCmd) run(b *OrderBook) (*LogBatch, error) {
 	case c.place != nil:
 		return b.PlaceOrder(c.place)
 	case c.cancel != nil:
-		return b.CancelOrder(c.cancel)
+		return cancelBatch(b, c.cancel)
 	default:
 		return b.AmendOrder(c.amend)
 	}

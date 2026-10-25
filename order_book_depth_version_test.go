@@ -115,7 +115,7 @@ func TestDepthVersionAdvancesOnDepthChange(t *testing.T) {
 		before := book.SeqID()
 
 		after := advanceTo(t, book, func() (*LogBatch, error) {
-			return book.CancelOrder(depthVersionCancel("a", 11))
+			return cancelBatch(book, depthVersionCancel("a", 11))
 		})
 
 		assert.Greater(t, after, before)
@@ -167,7 +167,7 @@ func TestDepthVersionIsNotAdvancedByRefusedCommands(t *testing.T) {
 			name:    "canceling an order that does not exist",
 			resting: []*protocol.PlaceOrderRequest{depthVersionPlace("bid", Buy, Limit, 99, 1, 1)},
 			refused: func(book *OrderBook) (*LogBatch, error) {
-				return book.CancelOrder(depthVersionCancel("no-such-order", 10))
+				return cancelBatch(book, depthVersionCancel("no-such-order", 10))
 			},
 		},
 		{
@@ -362,7 +362,7 @@ func TestRefusedCommandLeavesLevelsIdentical(t *testing.T) {
 	require.NotNil(t, beforeDepth)
 
 	advanceTo(t, book, func() (*LogBatch, error) {
-		return book.CancelOrder(depthVersionCancel("ghost", 11))
+		return cancelBatch(book, depthVersionCancel("ghost", 11))
 	})
 	afterDepth := book.GetDepth(10)
 
@@ -451,13 +451,13 @@ func TestAggregatedBookSurvivesFilteredDepthLogs(t *testing.T) {
 	})
 	// A refused cancel between two depth changes must not look like a gap.
 	step(func() (*LogBatch, error) {
-		return book.CancelOrder(depthVersionCancel("ghost", 12))
+		return cancelBatch(book, depthVersionCancel("ghost", 12))
 	})
 	step(func() (*LogBatch, error) {
 		return book.PlaceOrder(depthVersionPlace("taker1", Buy, Limit, 101, 1, 13))
 	})
 	step(func() (*LogBatch, error) {
-		return book.CancelOrder(depthVersionCancel("ghost2", 14))
+		return cancelBatch(book, depthVersionCancel("ghost2", 14))
 	})
 	step(func() (*LogBatch, error) {
 		return book.PlaceOrder(depthVersionPlace("taker2", Buy, Limit, 101, 1, 15))

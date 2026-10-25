@@ -62,7 +62,7 @@ func TestEqualPriceWrittenDifferentlyRestsOnOneLevel(t *testing.T) {
 		walkRest(t, book, "bid-a", Buy, "100", "1", "0")
 		walkRest(t, book, "bid-b", Buy, "100.00", "2", "0")
 
-		batch, err := book.CancelOrder(&protocol.CancelOrderRequest{
+		batch, err := cancelBatch(book, &protocol.CancelOrderRequest{
 			BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cancel-b", MarketID: book.marketID, Timestamp: 2},
 			OrderID:     "bid-b",
 		})

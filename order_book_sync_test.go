@@ -11,6 +11,12 @@ import (
 	"github.com/0x5487/matching-engine/protocol"
 )
 
+// cancelBatch is the batch of one cancel for the tests in this external package, which read only the logs.
+func cancelBatch(book *match.OrderBook, req *protocol.CancelOrderRequest) (*match.LogBatch, error) {
+	res, err := book.CancelOrder(req)
+	return res.Batch, err
+}
+
 func TestOrderBook_SyncAPI(t *testing.T) {
 	t.Run("NewOrderBook and Options", func(t *testing.T) {
 		book := match.NewOrderBook(
@@ -125,7 +131,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 			OrderID: "order-to-cancel",
 		}
 
-		cBatch, err := book.CancelOrder(cancelReq)
+		cBatch, err := cancelBatch(book, cancelReq)
 		require.NoError(t, err)
 		require.NotNil(t, cBatch)
 
@@ -138,7 +144,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		assert.Empty(t, depth.Bids)
 
 		// Canceling again should return a RejectLog
-		cBatch2, err := book.CancelOrder(cancelReq)
+		cBatch2, err := cancelBatch(book, cancelReq)
 		require.NoError(t, err)
 		require.NotNil(t, cBatch2)
 

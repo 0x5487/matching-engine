@@ -345,35 +345,61 @@ func isWholeSteps(size, step udecimal.Decimal) bool {
 	return rem.IsZero()
 }
 
-// CancelOrder processes an order cancellation synchronously and returns the resulting LogBatch.
-// The batch belongs to the book: it and its logs are valid until the next call on
-// this book, which reclaims them.
-func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (*LogBatch, error) {
+// CancelResult is what one cancel reports about the order it removed, from the call's single lookup. Batch is the
+// call's logs. UserID, FilledSize and Remaining describe the order just before the cancel; they are zero when Found is
+// false. Remaining is the order's total resting base size, visible plus hidden.
+//
+// A found order whose UserID differs from the request's is refused as RejectReasonOrderNotFound with Found true: the
+// book held the order, so a caller can tell a wrong owner from an order that is gone. A payload the book refuses
+// before it cancels reports the order it found the same way, with the refusal's own reason.
+type CancelResult struct {
+	Batch      *LogBatch
+	UserID     uint64
+	FilledSize udecimal.Decimal
+	Remaining  udecimal.Decimal
+	Found      bool
+}
+
+// CancelOrder processes an order cancellation synchronously and returns what the cancel did: the batch of logs and the
+// order as the single lookup found it, just before the cancel removed it. The batch belongs to the book: it and its
+// logs are valid until the next call on this book, which reclaims them.
+func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (CancelResult, error) {
 	if req == nil {
-		return nil, ErrInvalidParam
+		return CancelResult{}, ErrInvalidParam
 	}
 	book.beginCall()
 	defer book.endCall()
 	book.batch.reclaim()
+
+	// The lookup runs before the payload checks so a refused cancel still reports the order it found: a caller answers
+	// with the order's own quantities even when the book refuses the command. The refusal keeps its own reason.
+	order, found := book.findOrder(req.OrderID)
+	res := CancelResult{Found: found}
+	if found {
+		res.UserID = order.UserID
+		res.FilledSize = order.FilledSize
+		res.Remaining = order.Size.Add(order.HiddenSize)
+	}
 	if req.Timestamp <= 0 || req.OrderID == "" {
-		return book.rejectCall(
+		res.Batch, _ = book.rejectCall(
 			req.CommandID,
 			req.OrderID,
 			req.UserID,
 			protocol.RejectReasonInvalidPayload,
 			req.Timestamp,
 		)
+		return res, nil
 	}
 
-	order, ok := book.findOrder(req.OrderID)
-	if !ok || order.UserID != req.UserID {
-		return book.rejectCall(
+	if !found || order.UserID != req.UserID {
+		res.Batch, _ = book.rejectCall(
 			req.CommandID,
 			req.OrderID,
 			req.UserID,
 			protocol.RejectReasonOrderNotFound,
 			req.Timestamp,
 		)
+		return res, nil
 	}
 
 	myQueue := book.bidQueue
@@ -382,7 +408,6 @@ func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (*LogBatch,
 	}
 
 	myQueue.removeOrder(order)
-	totalSize := order.Size.Add(order.HiddenSize)
 	log := fillCancelLog(
 		book.batch.nextLog(),
 		book.depthSeq(),
@@ -393,16 +418,17 @@ func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (*LogBatch,
 		order.UserID,
 		order.Side,
 		order.Price,
-		totalSize,
+		res.Remaining,
 		order.Type,
 		req.Timestamp,
 	)
 	// The whole visible part leaves the book at its price. The hidden part was
-	// never depth, so it does not appear here even though Size carries it.
+	// never depth, so it does not appear here even though Remaining carries it.
 	log.VisibleRemoved = order.Size
 	releaseOrder(order)
+	res.Batch = &book.batch
 
-	return &book.batch, nil
+	return res, nil
 }
 
 // amendChangesDepth reports whether an amend alters the book's visible depth.
@@ -709,11 +735,12 @@ func (book *OrderBook) handlePlaceOrder(ev *InputEvent, req *protocol.PlaceOrder
 }
 
 func (book *OrderBook) handleCancelOrder(ev *InputEvent, req *protocol.CancelOrderRequest) {
-	batch, err := book.CancelOrder(req)
+	res, err := book.CancelOrder(req)
 	if err != nil {
 		book.sendResponse(ev.Resp, err)
 		return
 	}
+	batch := res.Batch
 	if batch != nil {
 		if len(batch.Logs) > 0 {
 			if book.publisher != nil {
