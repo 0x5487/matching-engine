@@ -218,7 +218,7 @@ func (book *OrderBook) PlaceOrder(req *protocol.PlaceOrderRequest) (*LogBatch, e
 		// hold the balance in, so the order cannot be executed as described. This is
 		// rejected rather than defaulted: a default unit would silently write
 		// balances the ledger cannot represent.
-		if req.Size.IsZero() && req.StepSize.IsZero() {
+		if req.Size.IsZero() && req.StepSize.Sign() <= 0 {
 			isValid = false
 		}
 		// A market order's Price is an optional protection price, not a limit: zero

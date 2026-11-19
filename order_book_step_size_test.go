@@ -239,6 +239,7 @@ func TestQuantityStepAcceptsWholeMultiples(t *testing.T) {
 // non-whole peak is refused even when the total size is clean.
 func TestQuantityStepRejectsDustVisibleSize(t *testing.T) {
 	book := stepValidationBook(t)
+	orders, version := book.OrderCount(), book.SeqID()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
 		BaseCommand: protocol.BaseCommand{
 			UserID: 2, CommandID: "cmd-iceberg", MarketID: "BTC-USDT", Timestamp: 10,
@@ -254,6 +255,8 @@ func TestQuantityStepRejectsDustVisibleSize(t *testing.T) {
 	require.NoError(t, err, "PlaceOrder returns rejects as logs, not errors")
 	require.NotNil(t, batch)
 	requireInvalidPayload(t, batch, "iceberg")
+	assert.Equal(t, orders, book.OrderCount(), "the refused iceberg is not added")
+	assert.Equal(t, version, book.SeqID(), "the depth version does not move")
 }
 
 // TestNonStepQuantitiesStillTerminate answers whether dropping the lot-size check
@@ -271,8 +274,9 @@ func TestQuantityStepRejectsDustVisibleSize(t *testing.T) {
 func TestNonStepQuantitiesStillTerminate(t *testing.T) {
 	book := newOrderBookWithPublisher("test-engine", "BTC-USDT", NewMemoryPublishLog())
 
-	// Three offers at the same price, each a size that is not a whole number of a
-	// 0.001 step. If any of these could wedge the loop, a taker would find out.
+	// Three offers at the same price, rested under a finer step (testStepSize), so
+	// none is a whole number of the 0.001 step the taker below carries. If any of
+	// these could wedge the loop, a taker would find out.
 	for i, size := range []string{"0.0003", "0.00005", "0.0000075"} {
 		testPlace(book, 1, "cmd-resting", int64(i+1), &protocol.PlaceOrderRequest{
 			StepSize: testStepSize,

@@ -93,28 +93,42 @@ func TestMarketOrderTakesExactlyOneSizing(t *testing.T) {
 	}
 }
 
-// TestQuoteSizedMarketOrderWithoutStepSizeIsRefused: a quote-sized market order
-// converts by flooring to the step size, so a zero step is refused at the door with
-// invalid_payload instead of walking the book and ending as no_liquidity.
-func TestQuoteSizedMarketOrderWithoutStepSizeIsRefused(t *testing.T) {
+// TestQuoteSizedMarketOrderWithoutPositiveStepSizeIsRefused: a quote-sized market
+// order converts by flooring to the step size, so a zero or negative step is refused
+// at the door with invalid_payload instead of walking the book. A negative step
+// would otherwise round the division up and overspend the quote.
+func TestQuoteSizedMarketOrderWithoutPositiveStepSizeIsRefused(t *testing.T) {
 	t.Parallel()
 
-	book := newWalkBook()
-	walkRest(t, book, "ask-100", Sell, "100", "10", "0")
-	version := book.SeqID()
+	tests := []struct {
+		name string
+		step string
+	}{
+		{name: "zero step", step: "0"},
+		{name: "negative step", step: "-0.01"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	req := marketRequest("taker", Buy, "0", marketSizing{quote: "100"})
-	req.StepSize = udecimal.Zero
-	batch := walkPlace(t, book, req)
+			book := newWalkBook()
+			walkRest(t, book, "ask-3", Sell, "3", "1000", "0")
+			version := book.SeqID()
 
-	require.Len(t, batch.Logs, 1, "the refusal is one reject and nothing else")
-	assert.Equal(t, protocol.LogTypeReject, batch.Logs[0].Type)
-	assert.Equal(t, protocol.RejectReasonInvalidPayload, batch.Logs[0].RejectReason)
-	rest, ok := book.Remaining("ask-100")
-	require.True(t, ok)
-	assert.Equal(t, "10", rest.String(), "the resting order is untouched")
-	assert.Equal(t, 1, book.OrderCount(), "no order was added or removed")
-	assert.Equal(t, version, book.SeqID(), "the depth version does not move")
+			req := marketRequest("taker", Buy, "0", marketSizing{quote: "100"})
+			req.StepSize = udecimal.MustParse(tt.step)
+			batch := walkPlace(t, book, req)
+
+			require.Len(t, batch.Logs, 1, "the refusal is one reject and nothing else")
+			assert.Equal(t, protocol.LogTypeReject, batch.Logs[0].Type)
+			assert.Equal(t, protocol.RejectReasonInvalidPayload, batch.Logs[0].RejectReason)
+			rest, ok := book.Remaining("ask-3")
+			require.True(t, ok)
+			assert.Equal(t, "1000", rest.String(), "the resting order is untouched")
+			assert.Equal(t, 1, book.OrderCount(), "no order was added or removed")
+			assert.Equal(t, version, book.SeqID(), "the depth version does not move")
+		})
+	}
 }
 
 // restingOrder is a limit order a case rests on the book before the taker arrives.
