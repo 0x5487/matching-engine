@@ -98,15 +98,13 @@ type PlaceOrderRequest struct {
 	Size        udecimal.Decimal `json:"size"`
 	VisibleSize udecimal.Decimal `json:"visible_size"`
 	QuoteSize   udecimal.Decimal `json:"quote_size"`
-	// StepSize is the unit of account for the base asset: a base balance has to be
-	// a whole number of steps or it cannot be reconciled against the ledger, so a
-	// quote-sized market order has to be floored to it. It must be positive
-	// whenever Size, VisibleSize or QuoteSize is non-zero: a quantity is checked to
-	// be a whole number of steps, and an order without a unit is refused. It
-	// travels on the order
-	// rather than living on the book so that a replay cannot disagree with itself
-	// about which unit was in force, and so that no producer can choose a unit the
-	// market does not use.
+	// StepSize is the unit of account for the base asset: a base balance has to be a whole number
+	// of steps or it cannot be reconciled against the ledger, so a quote-sized market order has to
+	// be floored to it. It must be positive whenever Size, VisibleSize or QuoteSize is non-zero: a
+	// quantity is checked to be a whole number of steps, and an order without a unit is refused.
+	// It travels on the order rather than living on the book so that a replay cannot disagree with
+	// itself about which unit was in force, and so that no producer can choose a unit the market
+	// does not use.
 	StepSize udecimal.Decimal `json:"step_size"`
 	// OmsShard, MakerFeeRate, TakerFeeRate, BaseAsset and QuoteAsset are the order's routing. The book stores them on
 	// the order and reports them back on every match and from Order; it never reads them.
