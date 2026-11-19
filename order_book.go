@@ -100,7 +100,7 @@ func NewOrderBook(
 	return book
 }
 
-// newOrderBookWithPublisher creates a new OrderBook instance (internal backward-compatible constructor).
+// newOrderBookWithPublisher creates a new OrderBook with an engine ID and a publisher in one call.
 func newOrderBookWithPublisher(
 	engineID string,
 	marketID string,
@@ -230,30 +230,25 @@ func (book *OrderBook) PlaceOrder(req *protocol.PlaceOrderRequest) (*LogBatch, e
 		isValid = false
 	}
 
-	// A quantity-sized order carrying a step size must be a whole number of
-	// steps, measured from zero. The book never floors the quantity path, so
-	// whatever arrives here is what the fills will carry: refusing dust at
-	// the door is the only place the book can keep it out.
+	// A quantity must be a whole number of steps, measured from zero, so a step
+	// has to travel with every order that names one: a missing or negative step
+	// leaves nothing to measure against and the order is refused. The book never
+	// floors the quantity path, so whatever arrives here is what the fills will
+	// carry: refusing dust at the door is the only place the book can keep it out.
 	//
-	// Measured from zero, not from a minimum: the book holds no market rules
-	// and never sees minQuantity, so it cannot anchor anywhere else. Callers
-	// that own the rules (exchange APIs) check against the minimum; the two
-	// agree wherever the minimum is itself a whole number of steps.
-	//
-	// Skipped when no step travels with the order. A zero step means "no
-	// unit to measure against", and older callers that never send one keep
-	// the old behavior rather than failing every order overnight.
+	// Measured from zero, not from a minimum: the book holds no market rules and
+	// never sees minQuantity, so it cannot anchor anywhere else. Callers that own
+	// the rules (exchange APIs) check against the minimum; the two agree wherever
+	// the minimum is itself a whole number of steps.
 	//
 	// AmendOrder applies the same check to its new size, against the step it
 	// carries.
-	if isValid && !req.Size.IsZero() && !req.StepSize.IsZero() &&
-		!isWholeSteps(req.Size, req.StepSize) {
+	if isValid && !req.Size.IsZero() && !isWholeSteps(req.Size, req.StepSize) {
 		isValid = false
 	}
 	// The visible part of an iceberg rests on the book, so it answers the
 	// same question as the size itself.
-	if isValid && !req.VisibleSize.IsZero() && !req.StepSize.IsZero() &&
-		!isWholeSteps(req.VisibleSize, req.StepSize) {
+	if isValid && !req.VisibleSize.IsZero() && !isWholeSteps(req.VisibleSize, req.StepSize) {
 		isValid = false
 	}
 
@@ -333,11 +328,14 @@ func (book *OrderBook) PlaceOrder(req *protocol.PlaceOrderRequest) (*LogBatch, e
 
 // isWholeSteps reports whether size is a whole number of step.
 //
-// A Mod error is unreachable for a non-zero step, and a size that cannot be
+// A step that is not positive measures nothing, and a size that cannot be
 // divided is not a whole number of anything, so both report false and the
 // order is refused. Failing closed is the point: an order the book cannot
 // measure is not an order the book should fill.
 func isWholeSteps(size, step udecimal.Decimal) bool {
+	if step.Sign() <= 0 {
+		return false
+	}
 	rem, err := size.Mod(step)
 	if err != nil {
 		return false
@@ -464,9 +462,9 @@ func (book *OrderBook) AmendOrder(req *protocol.AmendOrderRequest) (*LogBatch, e
 	book.beginCall()
 	defer book.endCall()
 	book.batch.reclaim()
-	// A new size must be a whole number of steps when the amend names a step. Zero
-	// on either side means no size or no unit is given, and nothing is checked.
-	offStep := !req.NewSize.IsZero() && !req.StepSize.IsZero() && !isWholeSteps(req.NewSize, req.StepSize)
+	// A new size must be a whole number of steps, so naming one requires a positive
+	// step. A zero NewSize keeps the size and needs no step.
+	offStep := !req.NewSize.IsZero() && !isWholeSteps(req.NewSize, req.StepSize)
 	// A new price is keyed at entry, like a new order's. Zero means "keep the
 	// price" and adds no price of its own.
 	newPriceKey, priceKeyable := priceKeyOf(req.NewPrice)

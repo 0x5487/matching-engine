@@ -24,6 +24,7 @@ const batchMarket = "BTC-USDT"
 // command ID is "cmd-"+id, so a log can be traced to the call that made it.
 func batchPlace(market, id string, side protocol.Side, price, seq int64) *protocol.PlaceOrderRequest {
 	return &protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + id,
 			MarketID:  market,
@@ -186,6 +187,7 @@ func TestBookBatch_RejectDoesNotLeakIntoNextCall(t *testing.T) {
 		}},
 		{"amend not found", func(book *OrderBook) (*LogBatch, error) {
 			return book.AmendOrder(&protocol.AmendOrderRequest{
+				StepSize: testStepSize,
 				BaseCommand: protocol.BaseCommand{
 					CommandID: "cmd-nope-amend",
 					MarketID:  batchMarket,

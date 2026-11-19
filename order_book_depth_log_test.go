@@ -98,6 +98,7 @@ func (h *dlHarness) settle() {
 func (h *dlHarness) place(id string, side Side, price, size, visible int64) []OrderBookLog {
 	h.t.Helper()
 	req := &protocol.PlaceOrderRequest{
+		StepSize:    testStepSize,
 		BaseCommand: h.base(),
 		OrderID:     id,
 		OrderType:   Limit,
@@ -114,6 +115,7 @@ func (h *dlHarness) place(id string, side Side, price, size, visible int64) []Or
 func (h *dlHarness) amend(id string, newPrice, newSize int64) []OrderBookLog {
 	h.t.Helper()
 	req := &protocol.AmendOrderRequest{
+		StepSize:    testStepSize,
 		BaseCommand: h.base(),
 		OrderID:     id,
 		NewPrice:    udecimal.MustFromInt64(newPrice, 0),

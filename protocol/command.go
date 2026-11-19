@@ -100,7 +100,10 @@ type PlaceOrderRequest struct {
 	QuoteSize   udecimal.Decimal `json:"quote_size"`
 	// StepSize is the unit of account for the base asset: a base balance has to be
 	// a whole number of steps or it cannot be reconciled against the ledger, so a
-	// quote-sized market order has to be floored to it. It travels on the order
+	// quote-sized market order has to be floored to it. It must be positive
+	// whenever Size, VisibleSize or QuoteSize is non-zero: a quantity is checked to
+	// be a whole number of steps, and an order without a unit is refused. It
+	// travels on the order
 	// rather than living on the book so that a replay cannot disagree with itself
 	// about which unit was in force, and so that no producer can choose a unit the
 	// market does not use.
@@ -134,8 +137,8 @@ type AmendOrderRequest struct {
 	OrderID  string           `json:"order_id"`
 	NewPrice udecimal.Decimal `json:"new_price"`
 	NewSize  udecimal.Decimal `json:"new_size"`
-	// StepSize is the unit NewSize must be a whole number of. Zero means no
-	// unit is given and NewSize is not checked, as for a new order.
+	// StepSize is the unit NewSize must be a whole number of. It must be positive
+	// whenever NewSize is non-zero; a price-only amend (zero NewSize) needs none.
 	StepSize udecimal.Decimal `json:"step_size"`
 }
 

@@ -96,6 +96,7 @@ func newWalkBook() *OrderBook {
 func walkRest(t *testing.T, book *OrderBook, id string, side Side, price, size, visible string) {
 	t.Helper()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "rest-" + id, MarketID: book.marketID, Timestamp: 1},
 		OrderID:     id,
 		OrderType:   Limit,
@@ -325,10 +326,12 @@ func TestIOCAndMarketWithProtectionPriceWalkIdentically(t *testing.T) {
 			price := udecimal.MustParse(tt.price)
 			size := udecimal.MustParse(tt.size)
 			ioc := walkPlace(t, iocBook, &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: IOC, Side: tt.side, Price: price, Size: size,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: IOC, Side: tt.side, Price: price, Size: size,
 			})
 			market := walkPlace(t, marketBook, &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Market, Side: tt.side, Price: price, Size: size,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Market, Side: tt.side, Price: price, Size: size,
 			})
 
 			assert.Equal(t, tt.wantIOC, renderBatch(ioc), "the IOC logs, pinned")
@@ -474,7 +477,8 @@ func TestZeroPriceMarketIsUnboundedAndZeroPriceIOCIsRefused(t *testing.T) {
 		book := newWalkBook()
 		walkAsksLadder(t, book)
 		batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
-			OrderID: "taker", OrderType: Market, Side: Buy, Size: udecimal.MustParse("3"),
+			StepSize: testStepSize,
+			OrderID:  "taker", OrderType: Market, Side: Buy, Size: udecimal.MustParse("3"),
 		})
 		assert.Equal(t, []string{
 			"match seq=4 c=c-taker tr=1 s=1 px=99 msz=1 amt=99 o=taker u=2 ot=market mk=ask-99 mku=1 ts=2",
@@ -491,7 +495,8 @@ func TestZeroPriceMarketIsUnboundedAndZeroPriceIOCIsRefused(t *testing.T) {
 			walkAsksLadder(t, book)
 			walkRest(t, book, "bid-90", Buy, "90", "1", "0")
 			batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: IOC, Side: side, Size: udecimal.MustParse("1"),
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: IOC, Side: side, Size: udecimal.MustParse("1"),
 			})
 			require.Len(t, batch.Logs, 1)
 			assert.Equal(t, protocol.LogTypeReject, batch.Logs[0].Type)

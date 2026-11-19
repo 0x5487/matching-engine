@@ -23,6 +23,7 @@ func newProtectionBook(t *testing.T) *OrderBook {
 func restLimit(t *testing.T, book *OrderBook, id string, side Side, price, size string) {
 	t.Helper()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-" + id, MarketID: book.marketID, Timestamp: 1},
 		OrderID:     id,
 		OrderType:   Limit,
@@ -90,7 +91,7 @@ func TestPriceProtectionBuyQuantityStopsAboveBound(t *testing.T) {
 	restLimit(t, book, "ask-100", Sell, "100", "1")
 	restLimit(t, book, "ask-101", Sell, "101", "1")
 
-	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "3", quote: "0", price: "100", step: "0"})
+	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "3", quote: "0", price: "100", step: "1"})
 
 	require.Len(t, batch.Logs, 3)
 	requireMatchLog(t, batch.Logs[0], "99", "1")
@@ -111,7 +112,7 @@ func TestPriceProtectionSellQuantityStopsBelowBound(t *testing.T) {
 	restLimit(t, book, "bid-100", Buy, "100", "1")
 	restLimit(t, book, "bid-99", Buy, "99", "1")
 
-	batch := placeMarket(t, book, "mkt-sell", Sell, marketArgs{size: "3", quote: "0", price: "100", step: "0"})
+	batch := placeMarket(t, book, "mkt-sell", Sell, marketArgs{size: "3", quote: "0", price: "100", step: "1"})
 
 	require.Len(t, batch.Logs, 3)
 	requireMatchLog(t, batch.Logs[0], "101", "1")
@@ -186,7 +187,7 @@ func TestPriceProtectionWithNoFillEmitsOneReject(t *testing.T) {
 	book := newProtectionBook(t)
 	restLimit(t, book, "ask-101", Sell, "101", "1")
 
-	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "1", quote: "0", price: "100", step: "0"})
+	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "1", quote: "0", price: "100", step: "1"})
 
 	require.Len(t, batch.Logs, 1)
 	requireProtectionReject(t, batch.Logs[0], "1")
@@ -199,7 +200,7 @@ func TestPriceProtectionBoundIsInclusive(t *testing.T) {
 	book := newProtectionBook(t)
 	restLimit(t, book, "ask-100", Sell, "100", "1")
 
-	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "1", quote: "0", price: "100", step: "0"})
+	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "1", quote: "0", price: "100", step: "1"})
 
 	require.Len(t, batch.Logs, 1)
 	requireMatchLog(t, batch.Logs[0], "100", "1")
@@ -211,7 +212,7 @@ func TestPriceProtectionSellBoundIsInclusive(t *testing.T) {
 	book := newProtectionBook(t)
 	restLimit(t, book, "bid-100", Buy, "100", "1")
 
-	batch := placeMarket(t, book, "mkt-sell", Sell, marketArgs{size: "1", quote: "0", price: "100", step: "0"})
+	batch := placeMarket(t, book, "mkt-sell", Sell, marketArgs{size: "1", quote: "0", price: "100", step: "1"})
 
 	require.Len(t, batch.Logs, 1)
 	requireMatchLog(t, batch.Logs[0], "100", "1")
@@ -223,7 +224,7 @@ func TestMarketOrderNegativePriceIsInvalid(t *testing.T) {
 	book := newProtectionBook(t)
 	restLimit(t, book, "ask-100", Sell, "100", "1")
 
-	batch := placeMarket(t, book, "mkt-buy-neg", Buy, marketArgs{size: "1", quote: "0", price: "-1", step: "0"})
+	batch := placeMarket(t, book, "mkt-buy-neg", Buy, marketArgs{size: "1", quote: "0", price: "-1", step: "1"})
 
 	require.Len(t, batch.Logs, 1)
 	assert.Equal(t, protocol.LogTypeReject, batch.Logs[0].Type)
@@ -238,7 +239,7 @@ func TestMarketOrderWithoutPriceIsUnbounded(t *testing.T) {
 	restLimit(t, book, "ask-100", Sell, "100", "1")
 	restLimit(t, book, "ask-101", Sell, "101", "1")
 
-	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "3", quote: "0", price: "0", step: "0"})
+	batch := placeMarket(t, book, "mkt-buy", Buy, marketArgs{size: "3", quote: "0", price: "0", step: "1"})
 
 	require.Len(t, batch.Logs, 3)
 	requireMatchLog(t, batch.Logs[2], "101", "1")

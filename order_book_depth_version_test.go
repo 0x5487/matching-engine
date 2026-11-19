@@ -39,6 +39,7 @@ func depthVersionPlace(
 	id string, side Side, typ OrderType, price, size, ts int64,
 ) *protocol.PlaceOrderRequest {
 	req := &protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			MarketID:  depthVersionMarket,
 			CommandID: "cmd-" + id,
@@ -129,6 +130,7 @@ func TestDepthVersionAdvancesOnDepthChange(t *testing.T) {
 		before := book.SeqID()
 
 		_, err := book.AmendOrder(&protocol.AmendOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID: depthVersionMarket, CommandID: "cmd-amend", UserID: 1, Timestamp: 11,
 			},
@@ -182,6 +184,7 @@ func TestDepthVersionIsNotAdvancedByRefusedCommands(t *testing.T) {
 			resting: []*protocol.PlaceOrderRequest{depthVersionPlace("bid", Buy, Limit, 99, 1, 1)},
 			refused: func(book *OrderBook) (*LogBatch, error) {
 				return book.PlaceOrder(&protocol.PlaceOrderRequest{
+					StepSize: testStepSize,
 					BaseCommand: protocol.BaseCommand{
 						MarketID: depthVersionMarket, CommandID: "cmd-no-price",
 						UserID: 1, Timestamp: 10,
@@ -312,6 +315,7 @@ func TestNoOpAmendDoesNotAdvanceDepthVersion(t *testing.T) {
 			before := book.SeqID()
 
 			batch, err := book.AmendOrder(&protocol.AmendOrderRequest{
+				StepSize: testStepSize,
 				BaseCommand: protocol.BaseCommand{
 					MarketID: depthVersionMarket, CommandID: "cmd-noop", UserID: 1, Timestamp: 11,
 				},
@@ -494,6 +498,7 @@ func TestEnginePathKeepsDepthVersionContiguous(t *testing.T) {
 	placeThroughEngine(t, engine, marketID, "first")
 	// A refusal, so the log stream also contains something carrying no version.
 	require.NoError(t, engine.PlaceOrderAsync(context.Background(), &protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-dup", MarketID: marketID, UserID: 1,
 			Timestamp: time.Now().UnixNano(),
@@ -559,6 +564,7 @@ func countRefusals(logs []*OrderBookLog) int {
 func placeThroughEngine(t *testing.T, engine *MatchingEngine, marketID, orderID string) {
 	t.Helper()
 	require.NoError(t, engine.PlaceOrderAsync(context.Background(), &protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + orderID, MarketID: marketID, UserID: 1,
 			Timestamp: time.Now().UnixNano(),
@@ -613,6 +619,7 @@ func TestEngineRefusalsCarryNoDepthVersion(t *testing.T) {
 			name: "a command for a market that does not exist",
 			send: func(ctx context.Context, engine *MatchingEngine) {
 				require.NoError(t, engine.PlaceOrderAsync(ctx, &protocol.PlaceOrderRequest{
+					StepSize: testStepSize,
 					BaseCommand: protocol.BaseCommand{
 						CommandID: "cmd-ghost", MarketID: "SEQ-GHOST-USDT", UserID: 1,
 						Timestamp: time.Now().UnixNano(),

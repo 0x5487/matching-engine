@@ -11,6 +11,9 @@ import (
 	"github.com/0x5487/matching-engine/protocol"
 )
 
+// testStepSize is fine enough that every size these tests use is a whole number of it.
+var testStepSize = udecimal.MustParse("0.00000001")
+
 // cancelBatch is the batch of one cancel for the tests in this external package, which read only the logs.
 func cancelBatch(book *match.OrderBook, req *protocol.CancelOrderRequest) (*match.LogBatch, error) {
 	res, err := book.CancelOrder(req)
@@ -34,6 +37,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// 1. Place Sell Maker order at 50,000 for 1 BTC
 		sellReq := &protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-sell-1",
@@ -66,6 +70,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// 2. Place Buy Taker order at 50,000 for 0.4 BTC
 		buyReq := &protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-buy-1",
@@ -104,6 +109,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		book := match.NewOrderBook("BTC-USDT")
 
 		placeReq := &protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-place-cancel",
@@ -157,6 +163,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		book := match.NewOrderBook("BTC-USDT")
 
 		placeReq := &protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-place-amend",
@@ -175,6 +182,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// Amend size decrease: in-place priority retention
 		amendReq := &protocol.AmendOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-amend-1",
@@ -204,6 +212,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// Place bid and ask
 		_, _ = book.PlaceOrder(&protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-b1",
@@ -218,6 +227,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		})
 
 		_, _ = book.PlaceOrder(&protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-a1",
@@ -258,6 +268,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		// 1. Invalid Timestamp (zero or negative)
 		// Missing timestamp returns a RejectLog with RejectReasonInvalidPayload
 		batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-bad-ts",
@@ -278,6 +289,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// 2. Normal order
 		_, err = book.PlaceOrder(&protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-valid",
@@ -294,6 +306,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// Duplicate order ID
 		batch2, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
 				CommandID: "cmd-dup",

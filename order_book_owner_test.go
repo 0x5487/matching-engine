@@ -210,6 +210,7 @@ func TestFilledSizeFollowsEveryMatchAndAmend(t *testing.T) {
 
 	// The buy rests below the ask and is then amended up to the ask: a priority-losing amend re-matches it.
 	req := &protocol.AmendOrderRequest{
+		StepSize: testStepSize,
 		OrderID:  "buy-rests",
 		NewPrice: udecimal.MustParse("100"),
 		NewSize:  udecimal.MustParse("3"),
@@ -244,6 +245,7 @@ func TestAmendThatLosesPriorityKeepsRouting(t *testing.T) {
 	book := NewOrderBook("BTC-USDT")
 	placeCopy(t, book, routedPlace("buy", 101, Buy, 90, 2, 9))
 	req := &protocol.AmendOrderRequest{
+		StepSize: testStepSize,
 		OrderID:  "buy",
 		NewPrice: udecimal.MustParse("90"),
 		NewSize:  udecimal.MustParse("4"),

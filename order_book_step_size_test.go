@@ -31,6 +31,7 @@ func stepSizeTestBook(t *testing.T) *OrderBook {
 	t.Helper()
 	book := newOrderBookWithPublisher("test-engine", "BTC-USDT", NewMemoryPublishLog())
 	testPlace(book, 1, "cmd-resting", 1, &protocol.PlaceOrderRequest{
+		StepSize:    udecimal.MustParse("0.0001"),
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-resting", MarketID: "BTC-USDT"},
 		OrderID:     "resting-sell",
 		OrderType:   Limit,
@@ -128,6 +129,7 @@ func stepValidationBook(t *testing.T) *OrderBook {
 	t.Helper()
 	book := newOrderBookWithPublisher("test-engine", "BTC-USDT", NewMemoryPublishLog())
 	testPlace(book, 1, "cmd-ask", 1, &protocol.PlaceOrderRequest{
+		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-ask", MarketID: "BTC-USDT"},
 		OrderID:     "resting-sell",
 		OrderType:   Limit,
@@ -136,6 +138,7 @@ func stepValidationBook(t *testing.T) *OrderBook {
 		Size:        udecimal.MustParse("1"),
 	})
 	testPlace(book, 1, "cmd-bid", 2, &protocol.PlaceOrderRequest{
+		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-bid", MarketID: "BTC-USDT"},
 		OrderID:     "resting-buy",
 		OrderType:   Limit,
@@ -221,29 +224,6 @@ func TestQuantityStepRejectsDustTakers(t *testing.T) {
 	}
 }
 
-// TestQuantityStepSkipsZeroStep pins the migration compatibility: callers
-// that do not carry a step size keep the old behavior. A zero step means
-// "no unit to measure against", not "a unit of zero".
-func TestQuantityStepSkipsZeroStep(t *testing.T) {
-	book := stepValidationBook(t)
-	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
-		BaseCommand: protocol.BaseCommand{
-			UserID: 2, CommandID: "cmd-dust", MarketID: "BTC-USDT", Timestamp: 10,
-		},
-		OrderID:   "dust",
-		OrderType: Limit,
-		Side:      Buy,
-		Price:     udecimal.MustParse("85000"),
-		Size:      udecimal.MustParse("0.0003"),
-		StepSize:  udecimal.Zero,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, batch)
-	matches := matchLogs(t, batch)
-	require.Len(t, matches, 1, "without a step there is nothing to refuse")
-	assert.Equal(t, "0.0003", matches[0].MatchSize.String())
-}
-
 // TestQuantityStepAcceptsWholeMultiples pins that the check only refuses
 // dust: whole numbers of steps behave exactly as before.
 func TestQuantityStepAcceptsWholeMultiples(t *testing.T) {
@@ -295,6 +275,7 @@ func TestNonStepQuantitiesStillTerminate(t *testing.T) {
 	// 0.001 step. If any of these could wedge the loop, a taker would find out.
 	for i, size := range []string{"0.0003", "0.00005", "0.0000075"} {
 		testPlace(book, 1, "cmd-resting", int64(i+1), &protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID: 1, CommandID: "cmd-resting", MarketID: "BTC-USDT", Timestamp: int64(i + 1),
 			},

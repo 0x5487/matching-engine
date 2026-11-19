@@ -33,6 +33,7 @@ func amendPlace(
 ) *protocol.PlaceOrderRequest {
 	tb.Helper()
 	return &protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + id,
 			MarketID:  amendMarket,
@@ -50,6 +51,7 @@ func amendPlace(
 func amendOrder(tb testing.TB, id string, price, size int64, seq int64) *protocol.AmendOrderRequest {
 	tb.Helper()
 	return &protocol.AmendOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + id,
 			MarketID:  amendMarket,

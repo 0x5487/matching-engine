@@ -30,7 +30,8 @@ func TestEqualPriceWrittenDifferentlyRestsOnOneLevel(t *testing.T) {
 		require.Len(t, book.Snapshot().Asks, 2, "both orders are in the snapshot")
 
 		batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
-			OrderID: "taker", OrderType: Limit, Side: Buy,
+			StepSize: testStepSize,
+			OrderID:  "taker", OrderType: Limit, Side: Buy,
 			Price: udecimal.MustParse("100"), Size: udecimal.MustParse("3"),
 		})
 		requireMakerFills(t, batch, []string{"ask-a", "ask-b"}, []string{"1", "2"})
@@ -49,7 +50,8 @@ func TestEqualPriceWrittenDifferentlyRestsOnOneLevel(t *testing.T) {
 		require.Len(t, book.Snapshot().Bids, 2, "both orders are in the snapshot")
 
 		batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
-			OrderID: "taker", OrderType: Limit, Side: Sell,
+			StepSize: testStepSize,
+			OrderID:  "taker", OrderType: Limit, Side: Sell,
 			Price: udecimal.MustParse("100"), Size: udecimal.MustParse("3"),
 		})
 		requireMakerFills(t, batch, []string{"bid-a", "bid-b"}, []string{"1", "2"})
@@ -243,6 +245,7 @@ func TestAmendDepthRuleIsOnePlace(t *testing.T) {
 			follower := followerOf(t, book)
 
 			batch, err := book.AmendOrder(&protocol.AmendOrderRequest{
+				StepSize:    testStepSize,
 				BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "amend", MarketID: book.marketID, Timestamp: 2},
 				OrderID:     "ice",
 				NewPrice:    udecimal.MustParse(orZero(tc.newPrice)),
@@ -284,6 +287,7 @@ func requireMakerFills(t *testing.T, batch *LogBatch, makers, sizes []string) {
 func amend(t *testing.T, book *OrderBook, orderID, newPrice, newSize string) {
 	t.Helper()
 	req := &protocol.AmendOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			UserID:    1,
 			CommandID: "amend-" + orderID,

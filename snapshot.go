@@ -13,13 +13,6 @@ type OrderBookSnapshot struct {
 	// SeqID is the book depth version this snapshot was taken at. It advances once
 	// per SDK call that moves visible depth, so restoring this value lets the book
 	// resume the version a downstream reader is already following.
-	//
-	// A snapshot written before that rule advanced once per depth log, so its SeqID
-	// is ahead of what a depth reader expects. Restore accepts such a snapshot - the
-	// schema version is unchanged and nothing validates it - and the first depth
-	// call after recovery reports a jump, which costs a downstream reader one
-	// rebuild. Discard snapshots taken before the upgrade, or reset that reader; see
-	// the CHANGELOG.
 	SeqID   uint64   `json:"seq_id"`
 	TradeID uint64   `json:"trade_id"` // Current Trade sequence ID
 	Bids    []*Order `json:"bids"`     // Ordered list of bids (best price first)

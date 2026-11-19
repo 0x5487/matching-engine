@@ -27,6 +27,7 @@ const beyond128Price = "1000000000000000000000000000000000000000000000"
 func placeAt(t *testing.T, book *OrderBook, id string, side Side, price string, size string, ts int64) *LogBatch {
 	t.Helper()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + id,
 			MarketID:  book.marketID,
@@ -79,6 +80,7 @@ func TestPriceBeyond128BitsIsRefused(t *testing.T) {
 		beforeSeq := book.SeqID()
 
 		batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				CommandID: "cmd-market", MarketID: book.marketID, UserID: 1, Timestamp: 2,
 			},

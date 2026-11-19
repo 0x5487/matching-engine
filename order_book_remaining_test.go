@@ -127,6 +127,7 @@ func TestRemainingIsTheOrdersTotalAfterEveryCall(t *testing.T) {
 					}
 					price := udecimal.MustFromInt64(int64(98+rng.IntN(5)), 0)
 					batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+						StepSize:    testStepSize,
 						BaseCommand: next(), OrderID: id, Side: side, OrderType: orderType,
 						Price: price, Size: size, VisibleSize: visible,
 					})
@@ -154,6 +155,7 @@ func TestRemainingIsTheOrdersTotalAfterEveryCall(t *testing.T) {
 						newSize = udecimal.MustFromInt64(int64(1+rng.IntN(14)), 0)
 					}
 					batch, err := book.AmendOrder(&protocol.AmendOrderRequest{
+						StepSize:    testStepSize,
 						BaseCommand: next(), OrderID: id, NewPrice: newPrice, NewSize: newSize,
 					})
 					require.NoError(t, err)
@@ -183,12 +185,12 @@ func keepResting(ids []string, model remainingModel) []string {
 func TestRemainingNotFoundForAGoneOrder(t *testing.T) {
 	t.Parallel()
 	book := NewOrderBook(fieldsMarket, WithPublisher(NewDiscardPublishLog()))
-	placeLogOrder("ice", Sell, Limit, "100", "10", "4", "0", "0")(t, book)
+	placeLogOrder("ice", Sell, Limit, "100", "10", "4", "0", "1")(t, book)
 	got, ok := book.Remaining("ice")
 	require.True(t, ok)
 	require.Equal(t, "10", got.String(), "visible 4 and hidden 6")
 
-	placeLogOrder("taker", Buy, Limit, "100", "10", "0", "0", "0")(t, book)
+	placeLogOrder("taker", Buy, Limit, "100", "10", "0", "0", "1")(t, book)
 	_, ok = book.Remaining("ice")
 	require.False(t, ok, "a fully matched order is gone")
 	got, ok = book.Remaining("taker")
@@ -203,8 +205,8 @@ func TestRemainingNotFoundForAGoneOrder(t *testing.T) {
 func TestAmendThatCrossesKeepsItsHiddenPart(t *testing.T) {
 	t.Parallel()
 	book := NewOrderBook(fieldsMarket, WithPublisher(NewDiscardPublishLog()))
-	placeLogOrder("bid", Buy, Limit, "100", "2", "0", "0", "0")(t, book)
-	placeLogOrder("ask", Sell, Limit, "101", "4", "2", "0", "0")(t, book)
+	placeLogOrder("bid", Buy, Limit, "100", "2", "0", "0", "1")(t, book)
+	placeLogOrder("ask", Sell, Limit, "101", "4", "2", "0", "1")(t, book)
 
 	batch := amendLogOrder("ask", "100", "4")(t, book)
 	got := make([]logFields, 0, len(batch.Logs))

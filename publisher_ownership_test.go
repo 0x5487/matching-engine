@@ -28,6 +28,7 @@ const (
 func ownershipTestOrder(tb testing.TB, seq int64) *protocol.PlaceOrderRequest {
 	tb.Helper()
 	return &protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + ownOrder,
 			MarketID:  ownMarket,

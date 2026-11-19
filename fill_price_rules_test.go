@@ -57,6 +57,7 @@ func placeRuleRest(t *testing.T, book *OrderBook, ts int64, r ruleRestSpec) {
 	}
 
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "rest-" + r.id, MarketID: book.MarketID(), UserID: 1, Timestamp: ts,
 		},
@@ -156,7 +157,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "limit GTC buy sweeps several levels at their prices",
 			rest: ladderAsks,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Buy,
 				Price: udecimal.MustParse("101"), Size: udecimal.MustParse("3"),
 			},
 			want: []ruleFillSpec{
@@ -169,7 +171,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "limit GTC sell sweeps several levels at their prices",
 			rest: ladderBids,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Sell,
 				Price: udecimal.MustParse("99"), Size: udecimal.MustParse("3"),
 			},
 			want: []ruleFillSpec{
@@ -185,7 +188,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "ask-102", side: Sell, price: "102", size: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Buy,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("2"),
 			},
 			want:    []ruleFillSpec{{price: "99", size: "1", maker: "ask-99"}},
@@ -198,7 +202,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "bid-98", side: Buy, price: "98", size: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Sell,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("2"),
 			},
 			want:    []ruleFillSpec{{price: "101", size: "1", maker: "bid-101"}},
@@ -210,7 +215,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "ask-100", side: Sell, price: "100", size: "2"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Buy,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{{price: "100", size: "2", maker: "ask-100"}},
@@ -221,7 +227,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "bid-100", side: Buy, price: "100", size: "2"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Sell,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{{price: "100", size: "2", maker: "bid-100"}},
@@ -230,7 +237,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "IOC buy fills at the maker prices, not its limit",
 			rest: ladderAsks,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: IOC, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: IOC, Side: Buy,
 				Price: udecimal.MustParse("101"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{
@@ -242,7 +250,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "IOC sell fills at the maker prices, not its limit",
 			rest: ladderBids,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: IOC, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: IOC, Side: Sell,
 				Price: udecimal.MustParse("99"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{
@@ -257,7 +266,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "ask-102", side: Sell, price: "102", size: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: IOC, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: IOC, Side: Buy,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{{price: "99", size: "1", maker: "ask-99"}},
@@ -269,7 +279,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "bid-98", side: Buy, price: "98", size: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: IOC, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: IOC, Side: Sell,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{{price: "101", size: "1", maker: "bid-101"}},
@@ -278,7 +289,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "FOK buy sweeps several levels at their prices",
 			rest: ladderAsks,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: FOK, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: FOK, Side: Buy,
 				Price: udecimal.MustParse("101"), Size: udecimal.MustParse("3"),
 			},
 			want: []ruleFillSpec{
@@ -291,7 +303,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "FOK sell sweeps several levels at their prices",
 			rest: ladderBids,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: FOK, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: FOK, Side: Sell,
 				Price: udecimal.MustParse("99"), Size: udecimal.MustParse("3"),
 			},
 			want: []ruleFillSpec{
@@ -306,7 +319,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "post-bid", side: Buy, typ: PostOnly, price: "99", size: "2"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Sell,
 				Price: udecimal.MustParse("95"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{{price: "99", size: "2", maker: "post-bid"}},
@@ -317,7 +331,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "post-ask", side: Sell, typ: PostOnly, price: "101", size: "2"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Buy,
 				Price: udecimal.MustParse("105"), Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{{price: "101", size: "2", maker: "post-ask"}},
@@ -328,7 +343,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "ice-ask", side: Sell, price: "100", size: "4", visible: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Buy,
 				Price: udecimal.MustParse("105"), Size: udecimal.MustParse("3"),
 			},
 			want: []ruleFillSpec{
@@ -344,7 +360,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "ask-100", side: Sell, price: "100", size: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: Buy,
 				Price: udecimal.MustParse("105"), Size: udecimal.MustParse("3"), VisibleSize: udecimal.MustParse("1"),
 			},
 			want: []ruleFillSpec{
@@ -357,7 +374,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "market buy by size stops at its protection price",
 			rest: ladderAsks,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Market, Side: Buy,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Market, Side: Buy,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("3"),
 			},
 			want: []ruleFillSpec{
@@ -369,7 +387,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 			name: "market sell by size stops at its protection price",
 			rest: ladderBids,
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Market, Side: Sell,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Market, Side: Sell,
 				Price: udecimal.MustParse("100"), Size: udecimal.MustParse("3"),
 			},
 			want: []ruleFillSpec{
@@ -448,7 +467,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "ask-100", side: Sell, price: "100", size: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Market, Side: Buy, Size: udecimal.MustParse("2"),
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Market, Side: Buy, Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{
 				{price: "99", size: "1", maker: "ask-99"},
@@ -462,7 +482,8 @@ func TestEveryFillFollowsTheOrderPriceRule(t *testing.T) {
 				{id: "bid-100", side: Buy, price: "100", size: "1"},
 			},
 			taker: &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Market, Side: Sell, Size: udecimal.MustParse("2"),
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Market, Side: Sell, Size: udecimal.MustParse("2"),
 			},
 			want: []ruleFillSpec{
 				{price: "101", size: "1", maker: "bid-101"},
@@ -534,6 +555,7 @@ func TestAnAmendedMakersNewPriceIsThePriceThatCounts(t *testing.T) {
 			placeRuleRest(t, book, 1, tt.rest)
 
 			amend, err := book.AmendOrder(&protocol.AmendOrderRequest{
+				StepSize: testStepSize,
 				BaseCommand: protocol.BaseCommand{
 					CommandID: "amend", MarketID: book.MarketID(), UserID: 1, Timestamp: 2,
 				},
@@ -551,7 +573,8 @@ func TestAnAmendedMakersNewPriceIsThePriceThatCounts(t *testing.T) {
 			assert.Equal(t, "1", amend.Logs[1].Remaining.String())
 
 			batch := placeRuleTaker(t, book, &protocol.PlaceOrderRequest{
-				OrderID: "taker", OrderType: Limit, Side: tt.takerSide,
+				StepSize: testStepSize,
+				OrderID:  "taker", OrderType: Limit, Side: tt.takerSide,
 				Price: udecimal.MustParse(tt.takerPx), Size: udecimal.MustParse("1"),
 			})
 			matches := ruleMatches(batch)
@@ -584,7 +607,8 @@ func TestAnAmendedTakerFillsAtTheMakerPriceNotItsNewLimit(t *testing.T) {
 				{id: "maker", side: Buy, price: "90", size: "3"},
 			},
 			amend: &protocol.AmendOrderRequest{
-				OrderID: "maker", NewPrice: udecimal.MustParse("102"), NewSize: udecimal.MustParse("3"),
+				StepSize: testStepSize,
+				OrderID:  "maker", NewPrice: udecimal.MustParse("102"), NewSize: udecimal.MustParse("3"),
 			},
 			takerPx:   "102",
 			takerSide: Buy,
@@ -603,7 +627,8 @@ func TestAnAmendedTakerFillsAtTheMakerPriceNotItsNewLimit(t *testing.T) {
 				{id: "maker", side: Sell, price: "110", size: "3"},
 			},
 			amend: &protocol.AmendOrderRequest{
-				OrderID: "maker", NewPrice: udecimal.MustParse("98"), NewSize: udecimal.MustParse("3"),
+				StepSize: testStepSize,
+				OrderID:  "maker", NewPrice: udecimal.MustParse("98"), NewSize: udecimal.MustParse("3"),
 			},
 			takerPx:   "98",
 			takerSide: Sell,

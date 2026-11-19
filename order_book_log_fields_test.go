@@ -96,6 +96,7 @@ func amendLogOrder(orderID, newPrice, newSize string) fieldCall {
 	return func(t *testing.T, book *OrderBook) *LogBatch {
 		t.Helper()
 		batch, err := book.AmendOrder(&protocol.AmendOrderRequest{
+			StepSize:    testStepSize,
 			BaseCommand: fieldsBase("amend-" + orderID),
 			OrderID:     orderID,
 			NewPrice:    udecimal.MustParse(newPrice),
@@ -120,7 +121,7 @@ func TestLogFieldsByType(t *testing.T) {
 	}{
 		{
 			name: "open of a whole order: the visible part is the total",
-			step: placeLogOrder("maker", Buy, Limit, "100", "10", "0", "0", "0"),
+			step: placeLogOrder("maker", Buy, Limit, "100", "10", "0", "0", "1"),
 			want: []logFields{
 				{
 					typ: protocol.LogTypeOpen, price: "100", oldPrice: zero, matchSize: zero, remaining: "10",
@@ -130,7 +131,7 @@ func TestLogFieldsByType(t *testing.T) {
 		},
 		{
 			name: "open of an iceberg: the hidden part is in Remaining only",
-			step: placeLogOrder("maker", Buy, Limit, "100", "10", "4", "0", "0"),
+			step: placeLogOrder("maker", Buy, Limit, "100", "10", "4", "0", "1"),
 			want: []logFields{
 				{
 					typ: protocol.LogTypeOpen, price: "100", oldPrice: zero, matchSize: zero, remaining: "10",
@@ -140,8 +141,8 @@ func TestLogFieldsByType(t *testing.T) {
 		},
 		{
 			name:  "match: the traded size and nothing about the maker's total",
-			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "5", "0", "0", "0")},
-			step:  placeLogOrder("taker", Buy, Limit, "100", "3", "0", "0", "0"),
+			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "5", "0", "0", "1")},
+			step:  placeLogOrder("taker", Buy, Limit, "100", "3", "0", "0", "1"),
 			want: []logFields{
 				{
 					typ: protocol.LogTypeMatch, price: "100", oldPrice: zero, matchSize: "3", remaining: zero,
@@ -151,7 +152,7 @@ func TestLogFieldsByType(t *testing.T) {
 		},
 		{
 			name:  "cancel of an iceberg: the total before the cancel, and the visible part it removes",
-			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "10", "4", "0", "0")},
+			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "10", "4", "0", "1")},
 			step:  cancelLogOrder("maker"),
 			want: []logFields{
 				{
@@ -162,7 +163,7 @@ func TestLogFieldsByType(t *testing.T) {
 		},
 		{
 			name:  "amend that shrinks inside the hidden part: no visible size leaves the book",
-			setup: []fieldCall{placeLogOrder("maker", Buy, Limit, "100", "10", "4", "0", "0")},
+			setup: []fieldCall{placeLogOrder("maker", Buy, Limit, "100", "10", "4", "0", "1")},
 			step:  amendLogOrder("maker", "0", "8"),
 			want: []logFields{
 				{
@@ -173,7 +174,7 @@ func TestLogFieldsByType(t *testing.T) {
 		},
 		{
 			name:  "amend that loses priority by price: the amend, then the open at the new price",
-			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "5", "0", "0", "0")},
+			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "5", "0", "0", "1")},
 			step:  amendLogOrder("maker", "101", "0"),
 			want: []logFields{
 				{
@@ -189,9 +190,9 @@ func TestLogFieldsByType(t *testing.T) {
 		{
 			name: "replenish after a fill: the match, the open of the new visible part, the next match",
 			setup: []fieldCall{
-				placeLogOrder("maker", Sell, Limit, "100", "10", "4", "0", "0"),
+				placeLogOrder("maker", Sell, Limit, "100", "10", "4", "0", "1"),
 			},
-			step: placeLogOrder("taker", Buy, Limit, "100", "6", "0", "0", "0"),
+			step: placeLogOrder("taker", Buy, Limit, "100", "6", "0", "0", "1"),
 			want: []logFields{
 				{
 					typ: protocol.LogTypeMatch, price: "100", oldPrice: zero, matchSize: "4", remaining: zero,
@@ -209,7 +210,7 @@ func TestLogFieldsByType(t *testing.T) {
 		},
 		{
 			name: "reject of a base-sized order: the base it did not get",
-			step: placeLogOrder("taker", Buy, IOC, "100", "4", "0", "0", "0"),
+			step: placeLogOrder("taker", Buy, IOC, "100", "4", "0", "0", "1"),
 			want: []logFields{
 				{
 					typ: protocol.LogTypeReject, price: "100", oldPrice: zero, matchSize: zero, remaining: "4",
@@ -229,7 +230,7 @@ func TestLogFieldsByType(t *testing.T) {
 		},
 		{
 			name:  "quote-sized market order that trades then runs out of liquidity",
-			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "1", "0", "0", "0")},
+			setup: []fieldCall{placeLogOrder("maker", Sell, Limit, "100", "1", "0", "0", "1")},
 			step:  placeLogOrder("taker", Buy, Market, "0", "0", "0", "250", "0.01"),
 			want: []logFields{
 				{
