@@ -63,6 +63,7 @@ func main() {
 		Side:      protocol.SideSell,
 		Price:     udecimal.MustFromInt64(50000, 0),
 		Size:      udecimal.MustFromInt64(1, 0),
+		StepSize:  udecimal.MustFromInt64(1, 8),
 	})
 	if err != nil {
 		panic(err)
@@ -82,6 +83,7 @@ func main() {
 		Side:      protocol.SideBuy,
 		Price:     udecimal.MustFromInt64(50000, 0),
 		Size:      udecimal.MustFromInt64(1, 0),
+		StepSize:  udecimal.MustFromInt64(1, 8),
 	})
 	if err != nil {
 		panic(err)
@@ -159,6 +161,7 @@ func main() {
 		Side:      protocol.SideSell,
 		Price:     udecimal.MustFromInt64(50000, 0), // 50000
 		Size:      udecimal.MustFromInt64(1, 0),     // 1.0
+		StepSize:  udecimal.MustFromInt64(1, 8),     // 0.00000001
 	}
 	if err := engine.PlaceOrderAsync(ctx, sellReq); err != nil {
 		fmt.Printf("Error placing sell order: %v\n", err)
@@ -177,6 +180,7 @@ func main() {
 		Side:      protocol.SideBuy,
 		Price:     udecimal.MustFromInt64(50000, 0), // 50000
 		Size:      udecimal.MustFromInt64(1, 0),     // 1.0
+		StepSize:  udecimal.MustFromInt64(1, 8),     // 0.00000001
 	}
 	if err := engine.PlaceOrderAsync(ctx, buyReq); err != nil {
 		fmt.Printf("Error placing buy order: %v\n", err)
@@ -356,7 +360,7 @@ that manage books themselves.
 | Type | Description |
 |------|-------------|
 | `Limit` | Buy/sell at a specific price or better |
-| `Market` | Execute immediately at best available price. Sized by exactly one of `Size` (base quantity) or `QuoteSize` (quote amount); sending both, or neither, is refused as `invalid_payload`. With `Size` no `StepSize` is needed; with `QuoteSize` it is required — see [Step Size](#step-size). |
+| `Market` | Execute immediately at best available price. Sized by exactly one of `Size` (base quantity) or `QuoteSize` (quote amount); sending both, or neither, is refused as `invalid_payload`. `StepSize` is required with either — see [Step Size](#step-size). |
 | `IOC` | Fill immediately, cancel unfilled portion. |
 | `FOK` | Fill entirely immediately or cancel completely. |
 | `PostOnly` | Add to book as maker only, reject if would match immediately. |
@@ -383,13 +387,13 @@ replay cannot disagree with itself about which unit was in force, and no produce
 can pick a unit the market does not use — the caller that fills it in is the one
 that knows the market's rules.
 
-**It is required when, and only when, `QuoteSize` is used.** A quote-sized order
-divides the quote by each level's price and floors the result; without a step there
-is nothing to floor to and no unit to hold the balance in. Such an order is
-rejected as `invalid_payload` rather than defaulted, because a default unit would
-silently write balances the ledger cannot represent. An order with `Size` set
-carries no step: the size was already chosen, and flooring it would change
-nothing.
+**It is required whenever a quantity has to be checked**: `Size` or `VisibleSize`
+on a new order, `QuoteSize`, and `NewSize` on an amend. A quantity must be a whole
+number of steps, so an order that names one with a zero or negative `StepSize`
+has nothing to be measured against and is refused as `invalid_payload`, with the
+book unchanged. A quote-sized order additionally divides the quote by each level's
+price and floors the result to the step. A price-only amend (`NewSize` zero)
+checks no quantity and needs no step.
 
 ```go
 // Buy as much as 100 USDT buys. The step size floors each level's conversion so
