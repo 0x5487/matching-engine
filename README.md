@@ -392,7 +392,7 @@ An order carries an `STPMode` and an `STPGroup`. When a taker would trade with a
 | `STPModeCancelTaker` | 2 | Stays | Its remainder ends with a Reject, `self_trade_prevented` |
 | `STPModeCancelBoth` | 3 | Cancelled | Its remainder ends with a Reject, `self_trade_prevented` |
 | `STPModeNone` | 4 | Stays | Trades as if there were no prevention |
-| zero | 0 | not a mode | The whole order is refused, `invalid_payload`, and the book does not move |
+| zero, or any value outside 1-4 | 0, 5, ... | not a mode | The whole order is refused, `invalid_payload`, and the book does not move |
 
 - **Group zero is no group.** Two orders that both have `STPGroup == 0` are not the same group; only the same `UserID` counts then.
 - **Cancelled resting order.** The book writes a Cancel log with `CancelReason == stp`. Its `OrderID`, `UserID`, `Side`, `Price` and `Type` are the cancelled order's; `Remaining` is its whole total, visible plus hidden; `VisibleRemoved` is the visible part, the only part that was depth; `MakerOrder` is a copy with the order's `OmsShard` and `FilledSize`. A user's own cancel has `CancelReason == user` and no `MakerOrder`.
