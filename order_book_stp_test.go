@@ -143,7 +143,7 @@ func logsOf(logs []OrderBookLog, typ protocol.LogType) []OrderBookLog {
 
 // TestSTP_SnapshotRoundTrip: the group and mode of a resting order survive Snapshot and Restore, the restored book
 // goes on exactly as the original, a snapshot with a resting order that has no mode is refused, and the JSON keys are
-// the names the trading-poc msgpack snapshot falls back to.
+// stp_group and stp_mode.
 func TestSTP_SnapshotRoundTrip(t *testing.T) {
 	t.Parallel()
 
