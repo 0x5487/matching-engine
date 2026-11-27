@@ -65,6 +65,7 @@ func placeLogOrder(orderID string, side Side, typ OrderType, price, size, visibl
 	return func(t *testing.T, book *OrderBook) *LogBatch {
 		t.Helper()
 		batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode:     protocol.STPModeNone,
 			BaseCommand: fieldsBase("place-" + orderID),
 			OrderID:     orderID,
 			Side:        side,

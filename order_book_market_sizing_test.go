@@ -31,6 +31,7 @@ var marketSizings = []marketSizing{
 // is 0.01, so a quote of 100 at price 100 buys one whole unit.
 func marketRequest(id string, side Side, price string, s marketSizing) *protocol.PlaceOrderRequest {
 	req := &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		OrderID:   id,
 		OrderType: Market,
 		Side:      side,

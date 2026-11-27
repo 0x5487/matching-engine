@@ -33,6 +33,7 @@ func amendPlace(
 ) *protocol.PlaceOrderRequest {
 	tb.Helper()
 	return &protocol.PlaceOrderRequest{
+		STPMode:  protocol.STPModeNone,
 		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + id,

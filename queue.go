@@ -333,6 +333,8 @@ func (q *queue) toSnapshot() []*Order {
 				BaseAsset:    order.BaseAsset,
 				QuoteAsset:   order.QuoteAsset,
 				FilledSize:   order.FilledSize,
+				STPGroup:     order.STPGroup,
+				STPMode:      order.STPMode,
 			}
 			snapshots = append(snapshots, o)
 			order = order.next

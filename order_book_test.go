@@ -16,6 +16,7 @@ const (
 
 func newPlaceCmd(id string, ot protocol.OrderType, s protocol.Side, price, size float64) *protocol.PlaceOrderRequest {
 	return &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{},
 		OrderID:     id,
@@ -112,6 +113,7 @@ func TestLimitOrders(t *testing.T) {
 
 		// Send a command
 		params := &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   "buyAll",
 			OrderType: Limit,
 			Side:      Buy,
@@ -120,6 +122,7 @@ func TestLimitOrders(t *testing.T) {
 		}
 		testOrderBook.processCommand(&InputEvent{
 			Request: &protocol.PlaceOrderRequest{
+				STPMode:  protocol.STPModeNone,
 				StepSize: testStepSize,
 				BaseCommand: protocol.BaseCommand{
 					MarketID:  testOrderBook.marketID,
@@ -173,6 +176,7 @@ func TestLimitOrders(t *testing.T) {
 	t.Run("AddLimitOrder", func(t *testing.T) {
 		orderBook := createTestOrderBook(t)
 		testPlace(orderBook, 104, "cmd-new-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "new-1",
 			OrderType: Limit,
@@ -245,6 +249,7 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("take all orders using quote size", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 2, "cmd-market-buy", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   orderIDMarketBuy,
 			OrderType: Market,
 			Side:      Buy,
@@ -264,6 +269,7 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("take some orders", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-mysell", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "mysell",
 			OrderType: Market,
@@ -283,6 +289,7 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("QuoteSize mode - buy with quote amount", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-quote-buy", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   "market-quote-buy",
 			OrderType: Market,
 			Side:      Buy,
@@ -315,6 +322,7 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("QuoteSize mode - partial fill of maker order", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-quote-partial", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   "market-quote-partial",
 			OrderType: Market,
 			Side:      Buy,
@@ -342,6 +350,7 @@ func TestMarketOrder(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
 		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(orderBook, 0, "cmd-quote-no-liq", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   "market-quote-no-liq",
 			OrderType: Market,
 			Side:      Buy,
@@ -361,6 +370,7 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("Size mode - buy with base quantity", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-base-buy", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "market-base-buy",
 			OrderType: Market,
@@ -389,6 +399,7 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("Size mode - partial fill of maker order", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-base-partial", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "market-base-partial",
 			OrderType: Market,
@@ -412,6 +423,7 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("Size mode - take all orders", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-base-all", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "market-base-all",
 			OrderType: Market,
@@ -432,6 +444,7 @@ func TestPostOnlyOrder(t *testing.T) {
 	t.Run("place a post only order", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-post-only", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "post_only",
 			OrderType: PostOnly,
@@ -813,6 +826,7 @@ func TestRejectReason(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
 		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(orderBook, 0, "cmd-ioc-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "ioc-1",
 			OrderType: IOC,
@@ -942,6 +956,7 @@ func TestMatchAmount(t *testing.T) {
 		testPlace(testOrderBook, 202, "cmd-sell-2", 1, newPlaceCmd("sell-2", Limit, Sell, 120, 1))
 		testPlace(testOrderBook, 203, "cmd-sell-3", 1, newPlaceCmd("sell-3", Limit, Sell, 130, 1))
 		testPlace(testOrderBook, 300, "cmd-buy-all", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "buy-all",
 			OrderType: Limit,
@@ -981,6 +996,7 @@ func TestTradeID(t *testing.T) {
 		}
 
 		testPlace(testOrderBook, 0, "cmd-buy-match", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "buy-match",
 			OrderType: Limit,
@@ -998,6 +1014,7 @@ func TestTradeID(t *testing.T) {
 	t.Run("trade ID sequential", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-buy-all", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "buy-all",
 			OrderType: Limit,
@@ -1025,6 +1042,7 @@ func TestTradeID(t *testing.T) {
 	t.Run("reject events have no trade ID", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "fok-reject", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "fok-reject",
 			OrderType: FOK,
@@ -1048,6 +1066,7 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 1, "cmd-bid-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "bid-1",
 			OrderType: Limit,
@@ -1056,6 +1075,7 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 			Size:      udecimal.MustFromInt64(10, 0),
 		})
 		testPlace(book, 2, "cmd-ask-1", 2, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "ask-1",
 			OrderType: Limit,
@@ -1094,6 +1114,7 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 
 		// Add a matching order to prove continuity
 		testPlace(restoredBook, 0, "cmd-buy-match", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "buy-match",
 			OrderType: Limit,
@@ -1176,6 +1197,7 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("RejectUserIDMismatch", func(t *testing.T) {
 		testPlace(orderBook, 1, "cmd-owner-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "owner-1",
 			OrderType: Limit,
@@ -1217,6 +1239,7 @@ func TestOrderValidation(t *testing.T) {
 		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 9, "cmd-place-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "amend-price-test",
 			OrderType: Limit,
@@ -1251,6 +1274,7 @@ func TestOrderValidation(t *testing.T) {
 		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 9, "cmd-amend-zero-size", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "amend-zero-size",
 			OrderType: Limit,
@@ -1308,6 +1332,7 @@ func TestOrderValidation(t *testing.T) {
 		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 55, "cmd-missing-ts", 0, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "missing-place-timestamp",
 			OrderType: Limit,
@@ -1330,6 +1355,7 @@ func TestOrderValidation(t *testing.T) {
 		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 56, "cmd-cancel-ts", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "cancel-without-timestamp",
 			OrderType: Limit,
@@ -1359,6 +1385,7 @@ func TestOrderValidation(t *testing.T) {
 		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 57, "cmd-amend-ts", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			StepSize:  testStepSize,
 			OrderID:   "amend-without-timestamp",
 			OrderType: Limit,

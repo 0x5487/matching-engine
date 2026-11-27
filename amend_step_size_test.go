@@ -14,6 +14,7 @@ func amendStepBook(t *testing.T) *OrderBook {
 	t.Helper()
 	book := NewOrderBook("BTC-USDT", WithPublisher(NewDiscardPublishLog()))
 	_, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-rest", MarketID: "BTC-USDT", Timestamp: 1},
 		OrderID:     "rest",
 		OrderType:   Limit,

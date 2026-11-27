@@ -37,6 +37,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// 1. Place Sell Maker order at 50,000 for 1 BTC
 		sellReq := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -70,6 +71,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// 2. Place Buy Taker order at 50,000 for 0.4 BTC
 		buyReq := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -109,6 +111,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		book := match.NewOrderBook("BTC-USDT")
 
 		placeReq := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -163,6 +166,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		book := match.NewOrderBook("BTC-USDT")
 
 		placeReq := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -212,6 +216,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// Place bid and ask
 		_, _ = book.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -227,6 +232,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		})
 
 		_, _ = book.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -268,6 +274,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 		// 1. Invalid Timestamp (zero or negative)
 		// Missing timestamp returns a RejectLog with RejectReasonInvalidPayload
 		batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -289,6 +296,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// 2. Normal order
 		_, err = book.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",
@@ -306,6 +314,7 @@ func TestOrderBook_SyncAPI(t *testing.T) {
 
 		// Duplicate order ID
 		batch2, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				MarketID:  "BTC-USDT",

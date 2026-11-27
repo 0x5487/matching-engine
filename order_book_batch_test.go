@@ -24,6 +24,7 @@ const batchMarket = "BTC-USDT"
 // command ID is "cmd-"+id, so a log can be traced to the call that made it.
 func batchPlace(market, id string, side protocol.Side, price, seq int64) *protocol.PlaceOrderRequest {
 	return &protocol.PlaceOrderRequest{
+		STPMode:  protocol.STPModeNone,
 		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + id,

@@ -42,6 +42,7 @@ func TestPlaceStepSizeRequired(t *testing.T) {
 			t.Parallel()
 			book := NewOrderBook("BTC-USDT", WithPublisher(NewDiscardPublishLog()))
 			req := &protocol.PlaceOrderRequest{
+				STPMode:     protocol.STPModeNone,
 				BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-1", MarketID: "BTC-USDT", Timestamp: 1},
 				OrderID:     "o1",
 				OrderType:   Limit,

@@ -96,6 +96,7 @@ func newWalkBook() *OrderBook {
 func walkRest(t *testing.T, book *OrderBook, id string, side Side, price, size, visible string) {
 	t.Helper()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "rest-" + id, MarketID: book.marketID, Timestamp: 1},
 		OrderID:     id,
@@ -326,10 +327,12 @@ func TestIOCAndMarketWithProtectionPriceWalkIdentically(t *testing.T) {
 			price := udecimal.MustParse(tt.price)
 			size := udecimal.MustParse(tt.size)
 			ioc := walkPlace(t, iocBook, &protocol.PlaceOrderRequest{
+				STPMode:  protocol.STPModeNone,
 				StepSize: testStepSize,
 				OrderID:  "taker", OrderType: IOC, Side: tt.side, Price: price, Size: size,
 			})
 			market := walkPlace(t, marketBook, &protocol.PlaceOrderRequest{
+				STPMode:  protocol.STPModeNone,
 				StepSize: testStepSize,
 				OrderID:  "taker", OrderType: Market, Side: tt.side, Price: price, Size: size,
 			})
@@ -460,6 +463,7 @@ func TestMarketByQuoteWalk(t *testing.T) {
 			book := newWalkBook()
 			tt.rest(t, book)
 			batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
+				STPMode: protocol.STPModeNone,
 				OrderID: "taker", OrderType: Market, Side: tt.side, Price: udecimal.MustParse(tt.price),
 				QuoteSize: udecimal.MustParse(tt.quote), StepSize: udecimal.MustParse(tt.step),
 			})
@@ -477,6 +481,7 @@ func TestZeroPriceMarketIsUnboundedAndZeroPriceIOCIsRefused(t *testing.T) {
 		book := newWalkBook()
 		walkAsksLadder(t, book)
 		batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			OrderID:  "taker", OrderType: Market, Side: Buy, Size: udecimal.MustParse("3"),
 		})
@@ -495,6 +500,7 @@ func TestZeroPriceMarketIsUnboundedAndZeroPriceIOCIsRefused(t *testing.T) {
 			walkAsksLadder(t, book)
 			walkRest(t, book, "bid-90", Buy, "90", "1", "0")
 			batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
+				STPMode:  protocol.STPModeNone,
 				StepSize: testStepSize,
 				OrderID:  "taker", OrderType: IOC, Side: side, Size: udecimal.MustParse("1"),
 			})

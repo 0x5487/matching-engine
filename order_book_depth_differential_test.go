@@ -237,6 +237,7 @@ func (r *dlDiffRun) placeCmd(typ OrderType, kind string) dlDiffCmd {
 		kind:    kind,
 		orderID: id,
 		place: &protocol.PlaceOrderRequest{
+			STPMode:     protocol.STPModeNone,
 			BaseCommand: r.base(kind),
 			OrderID:     id,
 			OrderType:   typ,
@@ -277,6 +278,7 @@ func (r *dlDiffRun) marketSizeCmd() dlDiffCmd {
 		kind:    "market_size",
 		orderID: id,
 		place: &protocol.PlaceOrderRequest{
+			STPMode:     protocol.STPModeNone,
 			BaseCommand: r.base("market_size"),
 			OrderID:     id,
 			OrderType:   Market,
@@ -296,6 +298,7 @@ func (r *dlDiffRun) marketQuoteCmd() dlDiffCmd {
 		kind:    "market_quote",
 		orderID: id,
 		place: &protocol.PlaceOrderRequest{
+			STPMode:     protocol.STPModeNone,
 			BaseCommand: r.base("market_quote"),
 			OrderID:     id,
 			OrderType:   Market,
@@ -398,6 +401,7 @@ func (r *dlDiffRun) duplicateCmd(id string) dlDiffCmd {
 		kind:    "reject_duplicate",
 		orderID: id,
 		place: &protocol.PlaceOrderRequest{
+			STPMode:     protocol.STPModeNone,
 			BaseCommand: r.base("reject_duplicate"),
 			OrderID:     id,
 			OrderType:   Limit,
@@ -445,6 +449,7 @@ func (r *dlDiffRun) next() dlDiffCmd {
 			kind:    "reject_invalid",
 			orderID: id,
 			place: &protocol.PlaceOrderRequest{
+				STPMode:     protocol.STPModeNone,
 				BaseCommand: r.base("reject_invalid"),
 				OrderID:     id,
 				OrderType:   Limit,

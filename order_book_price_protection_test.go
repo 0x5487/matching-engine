@@ -23,6 +23,7 @@ func newProtectionBook(t *testing.T) *OrderBook {
 func restLimit(t *testing.T, book *OrderBook, id string, side Side, price, size string) {
 	t.Helper()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-" + id, MarketID: book.marketID, Timestamp: 1},
 		OrderID:     id,
@@ -46,6 +47,7 @@ type marketArgs struct {
 func placeMarket(t *testing.T, book *OrderBook, id string, side Side, a marketArgs) *LogBatch {
 	t.Helper()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{UserID: 2, CommandID: "cmd-" + id, MarketID: book.marketID, Timestamp: 2},
 		OrderID:     id,
 		OrderType:   Market,

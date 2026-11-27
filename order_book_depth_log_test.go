@@ -98,6 +98,7 @@ func (h *dlHarness) settle() {
 func (h *dlHarness) place(id string, side Side, price, size, visible int64) []OrderBookLog {
 	h.t.Helper()
 	req := &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		BaseCommand: h.base(),
 		OrderID:     id,

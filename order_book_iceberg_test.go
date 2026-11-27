@@ -21,6 +21,7 @@ func TestIceberg_Placement(t *testing.T) {
 
 	// Iceberg: Total 100, Visible 10
 	testPlace(orderBook, 101, "cmd-ice-1", time.Now().UnixNano(), &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		OrderID:     orderIDIceberg,
 		OrderType:   Limit,
@@ -43,6 +44,7 @@ func TestIceberg_Replenishment(t *testing.T) {
 
 	// 1. Place Iceberg: Total 100, Visible 10
 	testPlace(orderBook, 101, "cmd-ice-1", tsNano, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		OrderID:     orderIDIceberg,
 		OrderType:   Limit,
@@ -54,6 +56,7 @@ func TestIceberg_Replenishment(t *testing.T) {
 
 	// 2. Place Taker: Buy 10
 	testPlace(orderBook, 201, "cmd-taker-1", tsNano+100, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "taker-1",
 		OrderType: Limit,
@@ -93,6 +96,7 @@ func TestIceberg_ReplenishmentPriority(t *testing.T) {
 
 	// 1. Place Iceberg: Total 100, Visible 10 @ 100
 	testPlace(orderBook, 101, "cmd-ice-1", tsNano, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		OrderID:     orderIDIceberg,
 		OrderType:   Limit,
@@ -104,6 +108,7 @@ func TestIceberg_ReplenishmentPriority(t *testing.T) {
 
 	// 2. Place Normal Order: 10 @ 100 (queued after ice-1)
 	testPlace(orderBook, 102, "cmd-norm-1", tsNano+1, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "norm-1",
 		OrderType: Limit,
@@ -119,6 +124,7 @@ func TestIceberg_ReplenishmentPriority(t *testing.T) {
 	// 3. Taker buys 10. This exhausts ice-1's visible part.
 	// ice-1 should replenish and move BEHIND norm-1.
 	testPlace(orderBook, 201, "cmd-taker-1", tsNano+100, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "taker-1",
 		OrderType: Limit,
@@ -129,6 +135,7 @@ func TestIceberg_ReplenishmentPriority(t *testing.T) {
 
 	// 4. Taker buys another 10. This should match with norm-1, NOT ice-1.
 	testPlace(orderBook, 202, "cmd-taker-2", tsNano+200, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "taker-2",
 		OrderType: Limit,
@@ -155,6 +162,7 @@ func TestIceberg_Amend(t *testing.T) {
 
 	// 1. Iceberg: Total 100, Visible 10 @ 100
 	testPlace(orderBook, 101, "cmd-ice-1", tsNano, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		OrderID:     orderIDIceberg,
 		OrderType:   Limit,
@@ -166,6 +174,7 @@ func TestIceberg_Amend(t *testing.T) {
 
 	// 2. Normal: 10 @ 100
 	testPlace(orderBook, 102, "cmd-norm-1", tsNano+1, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "norm-1",
 		OrderType: Limit,
@@ -184,6 +193,7 @@ func TestIceberg_Amend(t *testing.T) {
 
 	// Taker buys 5. Should match with ice-1.
 	testPlace(orderBook, 201, "cmd-taker-1", tsNano+200, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "taker-1",
 		OrderType: Limit,
@@ -212,6 +222,7 @@ func TestIceberg_Amend(t *testing.T) {
 
 	// Taker buys 10. Should match with norm-1.
 	testPlace(orderBook, 202, "cmd-taker-2", tsNano+400, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "taker-2",
 		OrderType: Limit,
@@ -239,6 +250,7 @@ func TestIceberg_PartialFillNoReplenish(t *testing.T) {
 
 	// 1. Place Iceberg: Total 60, Visible 10, Hidden 50
 	testPlace(orderBook, 101, "cmd-ice-1", tsNano, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		OrderID:     orderIDIceberg,
 		OrderType:   Limit,
@@ -254,6 +266,7 @@ func TestIceberg_PartialFillNoReplenish(t *testing.T) {
 
 	// 2. Taker buys only 5 (partial fill of visible part)
 	testPlace(orderBook, 201, "cmd-taker-1", tsNano+100, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "taker-1",
 		OrderType: Limit,
@@ -294,6 +307,7 @@ func TestIceberg_TakerAggressiveMatch(t *testing.T) {
 			"cmd-sell-"+string(rune('A'+i)),
 			tsNano+int64(i),
 			&protocol.PlaceOrderRequest{
+				STPMode:   protocol.STPModeNone,
 				StepSize:  testStepSize,
 				OrderID:   "sell-" + string(rune('A'+i)),
 				OrderType: Limit,
@@ -310,6 +324,7 @@ func TestIceberg_TakerAggressiveMatch(t *testing.T) {
 
 	// 2. Place Iceberg BUY order as TAKER: Total 80, Visible 10
 	testPlace(orderBook, 999, "cmd-ice-buyer", tsNano+100, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		OrderID:     "ice-buyer",
 		OrderType:   Limit,
@@ -352,6 +367,7 @@ func TestIceberg_SnapshotRestore(t *testing.T) {
 
 	// 1. Place Iceberg: Total 100, Visible 10
 	testPlace(orderBook, 101, "cmd-ice-1", tsNano, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		OrderID:     orderIDIceberg,
 		OrderType:   Limit,
@@ -388,6 +404,7 @@ func TestIceberg_SnapshotRestore(t *testing.T) {
 
 	// 5. Verify replenishment still works on restored order book
 	testPlace(orderBook2, 201, "cmd-taker-restore", tsNano+1000, &protocol.PlaceOrderRequest{
+		STPMode:   protocol.STPModeNone,
 		StepSize:  testStepSize,
 		OrderID:   "taker-restore",
 		OrderType: Limit,

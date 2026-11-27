@@ -99,6 +99,7 @@ func benchmarkCrossingCommandPool(marketID string, pairCount int) []*protocol.Pl
 	for i := range pairCount {
 		sellIndex := i * 2
 		reqs[sellIndex] = &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    1,
@@ -115,6 +116,7 @@ func benchmarkCrossingCommandPool(marketID string, pairCount int) []*protocol.Pl
 
 		buyIndex := sellIndex + 1
 		reqs[buyIndex] = &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    2,
@@ -172,6 +174,7 @@ func benchmarkWarmBookCommandPool(
 		orderID := fmt.Sprintf("%s-order-%d", prefix, nextOrderIndex)
 		nextOrderIndex++
 		req := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    userID,
@@ -392,6 +395,7 @@ func BenchmarkOrderBook_Match(b *testing.B) {
 		}
 
 		cmdPool[i] = &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    (rng.Uint64() % 1000) + 1,
@@ -511,6 +515,7 @@ func BenchmarkSubmitAsyncBatch(b *testing.B) {
 		}
 
 		cmdPool[i] = &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    (rng.Uint64() % 1000) + 1,

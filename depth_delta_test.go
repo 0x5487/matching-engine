@@ -13,6 +13,7 @@ import (
 func (h *dlHarness) market(size int64) []OrderBookLog {
 	h.t.Helper()
 	req := &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		BaseCommand: h.base(),
 		OrderID:     "taker",
 		OrderType:   Market,
@@ -63,6 +64,7 @@ func TestDepthDeltaNoChangeYieldsNoDelta(t *testing.T) {
 		version := h.book.SeqID()
 		h.apply(func(b *OrderBook) (*LogBatch, error) {
 			return b.PlaceOrder(&protocol.PlaceOrderRequest{
+				STPMode:     protocol.STPModeNone,
 				StepSize:    testStepSize,
 				BaseCommand: h.base(), OrderID: "a", OrderType: Limit, Side: Buy,
 				Price: udecimal.MustFromInt64(101, 0), Size: udecimal.MustFromInt64(1, 0),

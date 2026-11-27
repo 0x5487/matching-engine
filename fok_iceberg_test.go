@@ -15,6 +15,7 @@ func fokRun(t *testing.T, h *dlHarness, id string, price, size int64) (protocol.
 	t.Helper()
 	logs := h.apply(func(b *OrderBook) (*LogBatch, error) {
 		return b.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode:     protocol.STPModeNone,
 			BaseCommand: h.base(), OrderID: id, OrderType: FOK, Side: Buy,
 			Price: udecimal.MustFromInt64(price, 0), Size: udecimal.MustFromInt64(size, 0),
 			StepSize: udecimal.MustFromInt64(1, 0),

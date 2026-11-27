@@ -91,6 +91,7 @@ func TestMatchingEngineInitialization(t *testing.T) {
 		addBook(t, engine, market2)
 
 		reqOrder1 := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    1,
@@ -110,6 +111,7 @@ func TestMatchingEngineInitialization(t *testing.T) {
 		waitForBidCount(t, engine, market1, 1)
 
 		reqOrder2 := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    2,
@@ -138,6 +140,7 @@ func TestMatchingEngineInitialization(t *testing.T) {
 		addBook(t, engine, market1)
 
 		reqPlace1 := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    1,
@@ -177,6 +180,7 @@ func TestMatchingEngineInitialization(t *testing.T) {
 		ctx := context.Background()
 
 		reqPlace := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    7,
@@ -222,6 +226,7 @@ func TestMatchingEngineShutdown(t *testing.T) {
 		require.NoError(t, err)
 
 		reqAfter := &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID:    1,
@@ -249,6 +254,7 @@ func TestUserEvent_GenericPayload(t *testing.T) {
 	addBook(t, engine, market1)
 
 	reqOrder1 := &protocol.PlaceOrderRequest{
+		STPMode:  protocol.STPModeNone,
 		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			UserID:    1,
@@ -278,6 +284,7 @@ func TestUserEvent_GenericPayload(t *testing.T) {
 	_ = engine.SendUserEvent(ctx, reqUser1)
 
 	reqOrder2 := &protocol.PlaceOrderRequest{
+		STPMode:  protocol.STPModeNone,
 		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			UserID:    1,

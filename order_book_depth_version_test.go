@@ -39,6 +39,7 @@ func depthVersionPlace(
 	id string, side Side, typ OrderType, price, size, ts int64,
 ) *protocol.PlaceOrderRequest {
 	req := &protocol.PlaceOrderRequest{
+		STPMode:  protocol.STPModeNone,
 		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			MarketID:  depthVersionMarket,
@@ -184,6 +185,7 @@ func TestDepthVersionIsNotAdvancedByRefusedCommands(t *testing.T) {
 			resting: []*protocol.PlaceOrderRequest{depthVersionPlace("bid", Buy, Limit, 99, 1, 1)},
 			refused: func(book *OrderBook) (*LogBatch, error) {
 				return book.PlaceOrder(&protocol.PlaceOrderRequest{
+					STPMode:  protocol.STPModeNone,
 					StepSize: testStepSize,
 					BaseCommand: protocol.BaseCommand{
 						MarketID: depthVersionMarket, CommandID: "cmd-no-price",
@@ -498,6 +500,7 @@ func TestEnginePathKeepsDepthVersionContiguous(t *testing.T) {
 	placeThroughEngine(t, engine, marketID, "first")
 	// A refusal, so the log stream also contains something carrying no version.
 	require.NoError(t, engine.PlaceOrderAsync(context.Background(), &protocol.PlaceOrderRequest{
+		STPMode:  protocol.STPModeNone,
 		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-dup", MarketID: marketID, UserID: 1,
@@ -564,6 +567,7 @@ func countRefusals(logs []*OrderBookLog) int {
 func placeThroughEngine(t *testing.T, engine *MatchingEngine, marketID, orderID string) {
 	t.Helper()
 	require.NoError(t, engine.PlaceOrderAsync(context.Background(), &protocol.PlaceOrderRequest{
+		STPMode:  protocol.STPModeNone,
 		StepSize: testStepSize,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-" + orderID, MarketID: marketID, UserID: 1,
@@ -619,6 +623,7 @@ func TestEngineRefusalsCarryNoDepthVersion(t *testing.T) {
 			name: "a command for a market that does not exist",
 			send: func(ctx context.Context, engine *MatchingEngine) {
 				require.NoError(t, engine.PlaceOrderAsync(ctx, &protocol.PlaceOrderRequest{
+					STPMode:  protocol.STPModeNone,
 					StepSize: testStepSize,
 					BaseCommand: protocol.BaseCommand{
 						CommandID: "cmd-ghost", MarketID: "SEQ-GHOST-USDT", UserID: 1,

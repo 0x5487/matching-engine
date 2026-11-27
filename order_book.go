@@ -112,11 +112,18 @@ func newOrderBookWithPublisher(
 	)
 }
 
+// validSTPMode reports whether mode is one of the four modes. Zero is not a mode: it is what a caller that sent none
+// leaves behind, and the book refuses it instead of choosing for the caller.
+func validSTPMode(mode STPMode) bool {
+	return mode >= protocol.STPModeCancelMaker && mode <= protocol.STPModeNone
+}
+
 // Restore restores the order book state from a snapshot.
 //
 // A snapshot does not carry the orders' canonical price keys, so Restore computes
 // each one. A price whose coefficient needs more than 128 bits has no such key;
-// the book refuses those at entry, so a snapshot holding one predates that rule.
+// the book refuses those at entry, so a snapshot holding one predates that rule. The same goes for a resting order
+// without a self-trade prevention mode.
 // Restore checks every order before it inserts any and returns an error wrapping
 // ErrInvalidParam for such a snapshot, leaving the book as it was.
 func (book *OrderBook) Restore(snap *OrderBookSnapshot) error {
@@ -125,6 +132,10 @@ func (book *OrderBook) Restore(snap *OrderBookSnapshot) error {
 			if _, ok := priceKeyOf(o.Price); !ok {
 				return fmt.Errorf("%w: snapshot order %s has price %s, whose coefficient needs more than 128 bits",
 					ErrInvalidParam, o.ID, o.Price.String())
+			}
+			if !validSTPMode(o.STPMode) {
+				return fmt.Errorf("%w: snapshot order %s has no self-trade prevention mode (%d)",
+					ErrInvalidParam, o.ID, o.STPMode)
 			}
 		}
 	}
@@ -252,6 +263,12 @@ func (book *OrderBook) PlaceOrder(req *protocol.PlaceOrderRequest) (*LogBatch, e
 		isValid = false
 	}
 
+	// A missing mode is refused rather than read as any of the four: the book is a general library and does not
+	// assume its caller checked. Cancel-both has no meaning for a FOK, which has to fill whole or not at all.
+	if !validSTPMode(req.STPMode) || (req.OrderType == FOK && req.STPMode == protocol.STPModeCancelBoth) {
+		isValid = false
+	}
+
 	if !isValid {
 		return book.rejectCall(
 			req.CommandID,
@@ -302,6 +319,8 @@ func (book *OrderBook) PlaceOrder(req *protocol.PlaceOrderRequest) (*LogBatch, e
 	order.TakerFeeRate = req.TakerFeeRate
 	order.BaseAsset = req.BaseAsset
 	order.QuoteAsset = req.QuoteAsset
+	order.STPGroup = req.STPGroup
+	order.STPMode = req.STPMode
 
 	if req.VisibleSize.GreaterThan(udecimal.Zero) && req.VisibleSize.LessThan(req.Size) {
 		order.VisibleLimit = req.VisibleSize

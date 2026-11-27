@@ -31,6 +31,7 @@ func stepSizeTestBook(t *testing.T) *OrderBook {
 	t.Helper()
 	book := newOrderBookWithPublisher("test-engine", "BTC-USDT", NewMemoryPublishLog())
 	testPlace(book, 1, "cmd-resting", 1, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    udecimal.MustParse("0.0001"),
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-resting", MarketID: "BTC-USDT"},
 		OrderID:     "resting-sell",
@@ -46,6 +47,7 @@ func stepSizeTestBook(t *testing.T) *OrderBook {
 func stepSizePlaceCmd(t *testing.T, id string, quote string) *protocol.PlaceOrderRequest {
 	t.Helper()
 	return &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{UserID: 2, CommandID: "cmd-" + id, MarketID: "BTC-USDT", Timestamp: 1},
 		OrderID:     id,
 		OrderType:   Market,
@@ -129,6 +131,7 @@ func stepValidationBook(t *testing.T) *OrderBook {
 	t.Helper()
 	book := newOrderBookWithPublisher("test-engine", "BTC-USDT", NewMemoryPublishLog())
 	testPlace(book, 1, "cmd-ask", 1, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-ask", MarketID: "BTC-USDT"},
 		OrderID:     "resting-sell",
@@ -138,6 +141,7 @@ func stepValidationBook(t *testing.T) *OrderBook {
 		Size:        udecimal.MustParse("1"),
 	})
 	testPlace(book, 1, "cmd-bid", 2, &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
 		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{UserID: 1, CommandID: "cmd-bid", MarketID: "BTC-USDT"},
 		OrderID:     "resting-buy",
@@ -160,6 +164,7 @@ func stepValidationPlace(
 ) *LogBatch {
 	t.Helper()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			UserID: 2, CommandID: "cmd-" + id, MarketID: "BTC-USDT", Timestamp: 10,
 		},
@@ -241,6 +246,7 @@ func TestQuantityStepRejectsDustVisibleSize(t *testing.T) {
 	book := stepValidationBook(t)
 	orders, version := book.OrderCount(), book.SeqID()
 	batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			UserID: 2, CommandID: "cmd-iceberg", MarketID: "BTC-USDT", Timestamp: 10,
 		},
@@ -279,6 +285,7 @@ func TestNonStepQuantitiesStillTerminate(t *testing.T) {
 	// these could wedge the loop, a taker would find out.
 	for i, size := range []string{"0.0003", "0.00005", "0.0000075"} {
 		testPlace(book, 1, "cmd-resting", int64(i+1), &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			BaseCommand: protocol.BaseCommand{
 				UserID: 1, CommandID: "cmd-resting", MarketID: "BTC-USDT", Timestamp: int64(i + 1),
@@ -295,6 +302,7 @@ func TestNonStepQuantitiesStillTerminate(t *testing.T) {
 	done := make(chan *LogBatch, 1)
 	go func() {
 		batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+			STPMode: protocol.STPModeNone,
 			BaseCommand: protocol.BaseCommand{
 				UserID: 2, CommandID: "cmd-taker", MarketID: "BTC-USDT", Timestamp: 10,
 			},

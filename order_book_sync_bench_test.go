@@ -60,6 +60,7 @@ type syncBenchSpec struct {
 
 func syncBenchLimitReq(s syncBenchSpec, size udecimal.Decimal) *protocol.PlaceOrderRequest {
 	return &protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			MarketID:  syncBenchMarket,
 			CommandID: s.id,
@@ -394,6 +395,7 @@ func BenchmarkSyncS5_MarketSlippage(b *testing.B) {
 	factor := udecimal.One.Add(udecimal.MustParse(syncBenchSlippage))
 
 	market := &protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			MarketID:  syncBenchMarket,
 			CommandID: "s5-market",
@@ -627,6 +629,7 @@ func BenchmarkSyncMixed(b *testing.B) {
 	}, syncBenchUnit)
 	restCancel := syncBenchCancelReq("mx-rest", 1001)
 	market := &protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			MarketID:  syncBenchMarket,
 			CommandID: "mx-market",

@@ -30,6 +30,7 @@ func TestEqualPriceWrittenDifferentlyRestsOnOneLevel(t *testing.T) {
 		require.Len(t, book.Snapshot().Asks, 2, "both orders are in the snapshot")
 
 		batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			OrderID:  "taker", OrderType: Limit, Side: Buy,
 			Price: udecimal.MustParse("100"), Size: udecimal.MustParse("3"),
@@ -50,6 +51,7 @@ func TestEqualPriceWrittenDifferentlyRestsOnOneLevel(t *testing.T) {
 		require.Len(t, book.Snapshot().Bids, 2, "both orders are in the snapshot")
 
 		batch := walkPlace(t, book, &protocol.PlaceOrderRequest{
+			STPMode:  protocol.STPModeNone,
 			StepSize: testStepSize,
 			OrderID:  "taker", OrderType: Limit, Side: Sell,
 			Price: udecimal.MustParse("100"), Size: udecimal.MustParse("3"),

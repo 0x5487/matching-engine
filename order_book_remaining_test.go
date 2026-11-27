@@ -127,6 +127,7 @@ func TestRemainingIsTheOrdersTotalAfterEveryCall(t *testing.T) {
 					}
 					price := udecimal.MustFromInt64(int64(98+rng.IntN(5)), 0)
 					batch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+						STPMode:     protocol.STPModeNone,
 						StepSize:    testStepSize,
 						BaseCommand: next(), OrderID: id, Side: side, OrderType: orderType,
 						Price: price, Size: size, VisibleSize: visible,
