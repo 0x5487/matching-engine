@@ -1072,8 +1072,13 @@ func TestSTP_UserCancelCarriesReasonUser(t *testing.T) {
 	b.fixture()
 	b.ts++
 	res, err := b.book.CancelOrder(&protocol.CancelOrderRequest{
-		BaseCommand: protocol.BaseCommand{CommandID: "user-cancel", MarketID: "BTC-USDT", UserID: stpUserA, Timestamp: b.ts},
-		OrderID:     "m1",
+		BaseCommand: protocol.BaseCommand{
+			CommandID: "user-cancel",
+			MarketID:  "BTC-USDT",
+			UserID:    stpUserA,
+			Timestamp: b.ts,
+		},
+		OrderID: "m1",
 	})
 	require.NoError(t, err)
 	require.Len(t, res.Batch.Logs, 1)
