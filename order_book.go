@@ -947,6 +947,13 @@ func (book *OrderBook) handleLimitOrder(commandID string, order *Order, timestam
 			return
 		}
 
+		if selfTrade(order, tOrd) {
+			if book.preventSelfTrade(commandID, order, tOrd, targetQueue, udecimal.Zero, timestamp) {
+				return
+			}
+			continue
+		}
+
 		tOrd = targetQueue.popHeadOrder()
 		if order.Size.LessThan(tOrd.Size) {
 			matchSize := order.Size
@@ -1273,6 +1280,13 @@ func (book *OrderBook) takeLiquidity(
 			break
 		}
 
+		if selfTrade(order, tOrd) {
+			if book.preventSelfTrade(commandID, order, tOrd, targetQueue, quoteLeft, timestamp) {
+				break
+			}
+			continue
+		}
+
 		tOrd = targetQueue.popHeadOrder()
 		whole := matchSize.Equal(tOrd.Size)
 		tOrd.FilledSize = tOrd.FilledSize.Add(matchSize)
@@ -1319,6 +1333,83 @@ func (book *OrderBook) takeLiquidity(
 			break
 		}
 	}
+}
+
+// selfTrade reports whether taker meeting maker is a self trade the taker wants prevented: its mode is one of the
+// three that prevent, and the two orders share a user or a group. The taker's mode decides; the maker's own mode is
+// read only when an amend makes the maker a taker. A group of zero means no group, so two orders without one are not
+// the same group.
+func selfTrade(taker, maker *Order) bool {
+	switch taker.STPMode {
+	case protocol.STPModeCancelMaker, protocol.STPModeCancelTaker, protocol.STPModeCancelBoth:
+	default:
+		return false
+	}
+	if maker.UserID == taker.UserID {
+		return true
+	}
+	return taker.STPGroup != 0 && maker.STPGroup == taker.STPGroup
+}
+
+// preventSelfTrade acts on a self trade between the taker and the maker at the head of targetQueue, whose price the
+// taker can reach. The taker's mode decides:
+//
+//   - cancel_maker cancels the maker, hidden size included, and reports false: the taker walks on.
+//   - cancel_taker ends the taker's remainder and leaves the maker.
+//   - cancel_both does both, the maker first.
+//
+// When it reports true the taker has ended and has been released. quoteLeft is the quote a quote-sized taker has not
+// spent, zero for any other taker. Both logs belong to the call's one depth version.
+func (book *OrderBook) preventSelfTrade(
+	commandID string,
+	taker, maker *Order,
+	targetQueue *queue,
+	quoteLeft udecimal.Decimal,
+	timestamp int64,
+) bool {
+	if taker.STPMode != protocol.STPModeCancelTaker {
+		remaining := maker.Size.Add(maker.HiddenSize)
+		targetQueue.removeOrder(maker)
+		log := fillCancelLog(
+			book.batch.nextLog(),
+			book.depthSeq(),
+			commandID,
+			book.engineID,
+			book.marketID,
+			maker.ID,
+			maker.UserID,
+			maker.Side,
+			maker.Price,
+			remaining,
+			maker.Type,
+			timestamp,
+		)
+		// The visible part leaves the book at its price; the hidden part never was depth, and no replenish follows:
+		// the whole order is gone.
+		log.VisibleRemoved = maker.Size
+		log.CancelReason = protocol.CancelReasonSTP
+		log.MakerOrder = copyOrder(maker)
+		releaseOrder(maker)
+	}
+	if taker.STPMode == protocol.STPModeCancelMaker {
+		return false
+	}
+
+	log := fillRejectLog(
+		book.batch.nextLog(),
+		0,
+		commandID,
+		book.engineID,
+		book.marketID,
+		taker.ID,
+		taker.UserID,
+		protocol.RejectReasonSelfTradePrevented,
+		timestamp,
+	)
+	log.Side, log.Price, log.OrderType = taker.Side, taker.Price, taker.Type
+	setUnfilled(log, taker, quoteLeft)
+	releaseOrder(taker)
+	return true
 }
 
 // quoteSizedOrder reports whether the walk spends a quote amount rather than a quantity:

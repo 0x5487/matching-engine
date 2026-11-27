@@ -132,8 +132,13 @@ type OrderBookLog struct {
 	QuoteRemaining udecimal.Decimal `json:"quote_remaining,omitzero"`
 	// MakerOrder is the maker of a Match log as the trade left it: a copy of its ID, user, routing and size, filled and
 	// hidden after this trade and before any replenish it triggers. It is the one place a match names its maker: read
-	// the maker's ID and user from MakerOrder.ID and MakerOrder.UserID. Zero on every other log.
-	MakerOrder   Order                 `json:"maker_order,omitzero"`
+	// the maker's ID and user from MakerOrder.ID and MakerOrder.UserID. A Cancel log with CancelReason stp fills it too, for
+	// the same reason: only it carries the order's routing and filled size. Zero on every other log.
+	MakerOrder Order `json:"maker_order,omitzero"`
+	// CancelReason is why a Cancel log removed its order: the owner asked (user) or the book prevented a self trade
+	// (stp). Empty on every other log. An stp cancel also carries the cancelled order in MakerOrder, which holds its
+	// routing and filled size.
+	CancelReason protocol.CancelReason `json:"cancel_reason,omitempty"`
 	RejectReason protocol.RejectReason `json:"reject_reason,omitempty"`
 	EventType    string                `json:"event_type,omitempty"` // For Admin/User events
 	Data         []byte                `json:"data,omitempty"`       // For User events
@@ -355,6 +360,7 @@ func fillCancelLog(
 	log.CommandID = commandID
 	log.EngineID = engineID
 	log.Type = protocol.LogTypeCancel
+	log.CancelReason = protocol.CancelReasonUser
 	log.MarketID = marketID
 	log.Side = side
 	log.Price = price
