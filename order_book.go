@@ -1097,8 +1097,79 @@ func (book *OrderBook) handleFOKOrder(commandID string, order *Order, timestamp 
 		return
 	}
 
+	// The totals above count every order, the taker's own included. Self-trade prevention takes some of them out of
+	// reach, so a taker that prevents one has to be checked again against what it can really fill.
+	if (order.STPMode == protocol.STPModeCancelMaker || order.STPMode == protocol.STPModeCancelTaker) &&
+		!fokFillableAfterSTP(order, targetQueue) {
+		log := fillRejectLog(
+			book.batch.nextLog(),
+			0,
+			commandID,
+			book.engineID,
+			book.marketID,
+			order.ID,
+			order.UserID,
+			protocol.RejectReasonInsufficientSize,
+			timestamp,
+		)
+		log.Side, log.Price, log.Remaining, log.OrderType = order.Side, order.Price, order.Size, order.Type
+		releaseOrder(order)
+		return
+	}
+
 	// Phase 2: Execute match (same as IOC/Limit logic but guaranteed to finish)
 	book.handleIOCOrder(commandID, order, timestamp)
+}
+
+// fokFillableAfterSTP reports whether a FOK taker can be filled whole before self-trade prevention stops it. It only
+// reads the book: a taker that cannot be filled leaves no trace.
+//
+//   - cancel_maker skips the orders of its own user or group: they are cancelled on the way. Every other order counts
+//     its visible and its hidden size, since a reload goes to the back of its level and is still reached.
+//   - cancel_taker is stopped at the first order of its own. Levels before that one are eaten whole. At that order's
+//     level, only what is ahead of it can fill the taker, and an iceberg ahead of it counts its visible size alone: the
+//     reload queues behind the order that stops the taker.
+func fokFillableAfterSTP(taker *Order, targetQueue *queue) bool {
+	got := udecimal.Zero
+	it := targetQueue.priceIterator()
+	for it.Valid() {
+		price, unit := it.PriceUnit()
+		if (taker.Side == Buy && taker.Price.LessThan(price)) ||
+			(taker.Side == Sell && taker.Price.GreaterThan(price)) {
+			return false
+		}
+		if taker.STPMode == protocol.STPModeCancelMaker {
+			for o := unit.head; o != nil; o = o.next {
+				if selfTrade(taker, o) {
+					continue
+				}
+				got = got.Add(o.Size).Add(o.HiddenSize)
+				if got.GreaterThanOrEqual(taker.Size) {
+					return true
+				}
+			}
+		} else {
+			levelTotal, aheadVisible := udecimal.Zero, udecimal.Zero
+			stopped := false
+			for o := unit.head; o != nil; o = o.next {
+				if selfTrade(taker, o) {
+					stopped = true
+					break
+				}
+				aheadVisible = aheadVisible.Add(o.Size)
+				levelTotal = levelTotal.Add(o.Size).Add(o.HiddenSize)
+			}
+			if stopped {
+				return got.Add(aheadVisible).GreaterThanOrEqual(taker.Size)
+			}
+			got = got.Add(levelTotal)
+			if got.GreaterThanOrEqual(taker.Size) {
+				return true
+			}
+		}
+		it.Next()
+	}
+	return false
 }
 
 // handlePostOnlyOrder handles Post-Only orders.
