@@ -1062,3 +1062,23 @@ func TestSTP_AmendRematch(t *testing.T) {
 		assert.Equal(t, protocol.LogTypeAmend, batch.Logs[0].Type)
 	})
 }
+
+// TestSTP_UserCancelCarriesReasonUser: a cancel the owner asks for is a Cancel log with reason user and no MakerOrder,
+// which is how a consumer tells it from a cancel the book made to prevent a self trade.
+func TestSTP_UserCancelCarriesReasonUser(t *testing.T) {
+	t.Parallel()
+
+	b := newSTPBook(t)
+	b.fixture()
+	b.ts++
+	res, err := b.book.CancelOrder(&protocol.CancelOrderRequest{
+		BaseCommand: protocol.BaseCommand{CommandID: "user-cancel", MarketID: "BTC-USDT", UserID: stpUserA, Timestamp: b.ts},
+		OrderID:     "m1",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Batch.Logs, 1)
+	l := res.Batch.Logs[0]
+	assert.Equal(t, protocol.LogTypeCancel, l.Type)
+	assert.Equal(t, protocol.CancelReasonUser, l.CancelReason)
+	assert.Equal(t, Order{}, l.MakerOrder, "a user cancel names no maker")
+}
