@@ -3,6 +3,7 @@ package match
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/quagmt/udecimal"
@@ -12,26 +13,37 @@ import (
 	"github.com/0x5487/matching-engine/protocol"
 )
 
-// TestSTP_FOK_CancelMaker (AC-7): the taker is filled whole or not at all, counting what is left after the cancelled
+// TestSTP_FOK_CancelMaker (AC-7): the taker is filled whole or not at all, counting what is left after the canceled
 // orders. A refusal leaves the book as it was.
 func TestSTP_FOK_CancelMaker(t *testing.T) {
 	t.Parallel()
 
 	fok := func(b *stpBook, price, size string, mode STPMode) []OrderBookLog {
-		return b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: FOK, price: price, size: size, mode: mode})
+		return b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   FOK,
+				price: price,
+				size:  size,
+				mode:  mode,
+			},
+		)
 	}
 
-	t.Run("fills past the cancelled order", func(t *testing.T) {
+	t.Run("fills past the canceled order", func(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
 		logs := fok(b, "50010", "1", cancelMaker)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch}, types(logs))
-		assertSTPCancel(t, logs[0], "m1", stpUserA, "1", "1")
+		assertSTPCancel(t, logs[0], "m1", "1", "1")
 		assert.Equal(t, "m2", logs[1].MakerOrder.ID)
 	})
 
-	t.Run("short once the cancelled order is left out", func(t *testing.T) {
+	t.Run("short once the canceled order is left out", func(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.rest("m1", stpUserA, stpGroupA, Sell, "50000", "1")
@@ -69,15 +81,39 @@ func TestSTP_FOK_CancelMaker(t *testing.T) {
 		}
 	})
 
-	t.Run("iceberg hidden size counts for others and not for the cancelled order", func(t *testing.T) {
+	t.Run("iceberg hidden size counts for others and not for the canceled order", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			size string
 			fill bool
 		}{{"5", true}, {"6", false}} {
 			b := newSTPBook(t)
-			b.place(stpOrder{id: "mine", user: stpUserA, group: stpGroupA, side: Sell, typ: Limit, price: "50000", size: "5", visible: "1", mode: stpNone})
-			b.place(stpOrder{id: "theirs", user: stpUserB, group: stpGroupB, side: Sell, typ: Limit, price: "50010", size: "5", visible: "1", mode: stpNone})
+			b.place(
+				stpOrder{
+					id:      "mine",
+					user:    stpUserA,
+					group:   stpGroupA,
+					side:    Sell,
+					typ:     Limit,
+					price:   "50000",
+					size:    "5",
+					visible: "1",
+					mode:    stpNone,
+				},
+			)
+			b.place(
+				stpOrder{
+					id:      "theirs",
+					user:    stpUserB,
+					group:   stpGroupB,
+					side:    Sell,
+					typ:     Limit,
+					price:   "50010",
+					size:    "5",
+					visible: "1",
+					mode:    stpNone,
+				},
+			)
 			before := b.state()
 			logs := fok(b, "50010", tc.size, cancelMaker)
 			if tc.fill {
@@ -92,10 +128,22 @@ func TestSTP_FOK_CancelMaker(t *testing.T) {
 		}
 	})
 
-	t.Run("mixed level: the iceberg ahead of the cancelled order still counts whole", func(t *testing.T) {
+	t.Run("mixed level: the iceberg ahead of the canceled order still counts whole", func(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
-		b.place(stpOrder{id: "theirs", user: stpUserB, group: stpGroupB, side: Sell, typ: Limit, price: "50000", size: "5", visible: "1", mode: stpNone})
+		b.place(
+			stpOrder{
+				id:      "theirs",
+				user:    stpUserB,
+				group:   stpGroupB,
+				side:    Sell,
+				typ:     Limit,
+				price:   "50000",
+				size:    "5",
+				visible: "1",
+				mode:    stpNone,
+			},
+		)
 		b.rest("mine", stpUserA, stpGroupA, Sell, "50000", "1")
 		logs := fok(b, "50000", "3", cancelMaker)
 		assert.Empty(t, logsOf(logs, protocol.LogTypeReject))
@@ -153,7 +201,18 @@ func TestSTP_FOK_CancelTaker(t *testing.T) {
 			b := newSTPBook(t)
 			tc.rest(b)
 			before := b.state()
-			logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: FOK, price: tc.price, size: tc.size, mode: cancelTaker})
+			logs := b.place(
+				stpOrder{
+					id:    "s1",
+					user:  stpUserS,
+					group: stpGroupA,
+					side:  Buy,
+					typ:   FOK,
+					price: tc.price,
+					size:  tc.size,
+					mode:  cancelTaker,
+				},
+			)
 			if tc.fill {
 				assert.Empty(t, logsOf(logs, protocol.LogTypeReject))
 				assert.Empty(t, logsOf(logs, protocol.LogTypeCancel), "cancel_taker never cancels a maker")
@@ -182,13 +241,22 @@ func TestSTP_FOK_NeverPartial(t *testing.T) {
 				return (state >> 33) % n
 			}
 			users := []struct{ user, group uint64 }{{stpUserA, stpGroupA}, {stpUserS, stpGroupA}, {stpUserB, stpGroupB}}
-			for i := 0; i < 400; i++ {
+			for i := range 400 {
 				b := newSTPBook(t)
-				for n := 0; n < 1+int(next(7)); n++ {
+				for n := range next(7) + 1 {
 					u := users[next(3)]
 					o := stpOrder{
-						id: fmt.Sprintf("r%d", n), user: u.user, group: u.group, side: Sell, typ: Limit,
-						price: fmt.Sprintf("%d", 49990+10*next(3)), size: fmt.Sprintf("%.1f", 0.5+0.5*float64(next(6))), mode: stpNone,
+						id:    fmt.Sprintf("r%d", n),
+						user:  u.user,
+						group: u.group,
+						side:  Sell,
+						typ:   Limit,
+						price: strconv.FormatUint(
+							49990+10*next(3),
+							10,
+						),
+						size: fmt.Sprintf("%.1f", 0.5+0.5*float64(next(6))),
+						mode: stpNone,
 					}
 					if next(3) == 0 && dec(o.size).GreaterThan(dec("0.5")) {
 						o.visible = "0.5"
@@ -197,9 +265,23 @@ func TestSTP_FOK_NeverPartial(t *testing.T) {
 				}
 				mode := []STPMode{cancelMaker, cancelTaker, stpNone}[next(3)]
 				size := fmt.Sprintf("%.1f", 0.5+0.5*float64(next(12)))
-				fokOrder := stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: FOK, price: "50010", size: size, mode: mode}
+				fokOrder := stpOrder{
+					id:    "s1",
+					user:  stpUserS,
+					group: stpGroupA,
+					side:  Buy,
+					typ:   FOK,
+					price: "50010",
+					size:  size,
+					mode:  mode,
+				}
 
-				oracle := &stpBook{t: t, book: NewOrderBook("BTC-USDT", WithPublisher(NewDiscardPublishLog())), ts: b.ts, seq: b.seq}
+				oracle := &stpBook{
+					t:    t,
+					book: NewOrderBook("BTC-USDT", WithPublisher(NewDiscardPublishLog())),
+					ts:   b.ts,
+					seq:  b.seq,
+				}
 				require.NoError(t, oracle.book.Restore(b.book.Snapshot()))
 				iocOrder := fokOrder
 				iocOrder.typ = IOC
@@ -211,14 +293,29 @@ func TestSTP_FOK_NeverPartial(t *testing.T) {
 				logs := b.place(fokOrder)
 				filled := sumMatches(logs)
 				if filled.IsZero() && len(logsOf(logs, protocol.LogTypeReject)) == 1 {
-					require.False(t, wantFill, "case %d: refused although an IOC fills whole (mode %d size %s)", i, mode, size)
+					require.False(
+						t,
+						wantFill,
+						"case %d: refused although an IOC fills whole (mode %d size %s)",
+						i,
+						mode,
+						size,
+					)
 					after, err := json.Marshal(b.book.Snapshot())
 					require.NoError(t, err)
 					require.JSONEq(t, string(before), string(after), "case %d: a refusal moved the book", i)
 					require.Equal(t, seq, b.book.SeqID())
 					continue
 				}
-				require.True(t, wantFill, "case %d: filled %s of %s against the oracle (mode %d)", i, filled, size, mode)
+				require.True(
+					t,
+					wantFill,
+					"case %d: filled %s of %s against the oracle (mode %d)",
+					i,
+					filled,
+					size,
+					mode,
+				)
 				require.Equal(t, dec(size).String(), filled.String(), "case %d", i)
 				require.Empty(t, logsOf(logs, protocol.LogTypeReject), "case %d", i)
 				if mode != stpNone {

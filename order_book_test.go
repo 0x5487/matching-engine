@@ -113,7 +113,6 @@ func TestLimitOrders(t *testing.T) {
 
 		// Send a command
 		params := &protocol.PlaceOrderRequest{
-			STPMode:   protocol.STPModeNone,
 			OrderID:   "buyAll",
 			OrderType: Limit,
 			Side:      Buy,

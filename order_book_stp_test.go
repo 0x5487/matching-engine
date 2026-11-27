@@ -107,7 +107,19 @@ func (b *stpBook) send(req *protocol.PlaceOrderRequest) []OrderBookLog {
 // rest puts a maker on an empty-enough book without a taker meeting anything.
 func (b *stpBook) rest(id string, user, group uint64, side Side, price, size string) {
 	b.t.Helper()
-	logs := b.place(stpOrder{id: id, user: user, group: group, side: side, typ: Limit, price: price, size: size, mode: stpNone, shard: uint32(user % 7)})
+	logs := b.place(
+		stpOrder{
+			id:    id,
+			user:  user,
+			group: group,
+			side:  side,
+			typ:   Limit,
+			price: price,
+			size:  size,
+			mode:  stpNone,
+			shard: uint32(user % 7),
+		},
+	)
 	require.Len(b.t, logs, 1)
 	require.Equal(b.t, protocol.LogTypeOpen, logs[0].Type, "%s rests", id)
 }
@@ -136,10 +148,45 @@ func TestSTP_SnapshotRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	build := func(t *testing.T) *stpBook {
+		t.Helper()
 		b := newSTPBook(t)
-		b.place(stpOrder{id: "m1", user: stpUserA, group: stpGroupA, side: Sell, typ: Limit, price: "50000", size: "1", mode: cancelTaker})
-		b.place(stpOrder{id: "m2", user: stpUserB, group: stpGroupB, side: Sell, typ: Limit, price: "50010", size: "5", visible: "1", mode: cancelBoth})
-		b.place(stpOrder{id: "b1", user: stpUserB, group: 0, side: Buy, typ: Limit, price: "49000", size: "1", mode: stpNone})
+		b.place(
+			stpOrder{
+				id:    "m1",
+				user:  stpUserA,
+				group: stpGroupA,
+				side:  Sell,
+				typ:   Limit,
+				price: "50000",
+				size:  "1",
+				mode:  cancelTaker,
+			},
+		)
+		b.place(
+			stpOrder{
+				id:      "m2",
+				user:    stpUserB,
+				group:   stpGroupB,
+				side:    Sell,
+				typ:     Limit,
+				price:   "50010",
+				size:    "5",
+				visible: "1",
+				mode:    cancelBoth,
+			},
+		)
+		b.place(
+			stpOrder{
+				id:    "b1",
+				user:  stpUserB,
+				group: 0,
+				side:  Buy,
+				typ:   Limit,
+				price: "49000",
+				size:  "1",
+				mode:  stpNone,
+			},
+		)
 		return b
 	}
 
@@ -163,9 +210,23 @@ func TestSTP_SnapshotRoundTrip(t *testing.T) {
 	t.Run("restored book continues like the original", func(t *testing.T) {
 		t.Parallel()
 		src := build(t)
-		restored := &stpBook{t: t, book: NewOrderBook("BTC-USDT", WithPublisher(NewDiscardPublishLog())), ts: src.ts, seq: src.seq}
+		restored := &stpBook{
+			t:    t,
+			book: NewOrderBook("BTC-USDT", WithPublisher(NewDiscardPublishLog())),
+			ts:   src.ts,
+			seq:  src.seq,
+		}
 		require.NoError(t, restored.book.Restore(src.book.Snapshot()))
-		next := stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50010", size: "1.5", mode: cancelMaker}
+		next := stpOrder{
+			id:    "s1",
+			user:  stpUserS,
+			group: stpGroupA,
+			side:  Buy,
+			typ:   Limit,
+			price: "50010",
+			size:  "1.5",
+			mode:  cancelMaker,
+		}
 		want, err := json.Marshal(src.place(next))
 		require.NoError(t, err)
 		got, err := json.Marshal(restored.place(next))
@@ -207,7 +268,12 @@ type bookState struct {
 }
 
 func (b *stpBook) state() bookState {
-	return bookState{snap: b.book.Snapshot(), seq: b.book.SeqID(), orders: b.book.OrderCount(), depth: b.book.DepthCount(Sell)}
+	return bookState{
+		snap:   b.book.Snapshot(),
+		seq:    b.book.SeqID(),
+		orders: b.book.OrderCount(),
+		depth:  b.book.DepthCount(Sell),
+	}
 }
 
 // TestSTP_ZeroModeRefused (AC-18, SDK part): an order without a mode, or with a value that is not a mode, is refused as
@@ -266,7 +332,18 @@ func TestSTP_CancelBothFOKRefused(t *testing.T) {
 			b := newSTPBook(t)
 			b.fixture()
 			before := b.state()
-			logs := b.place(stpOrder{id: "s1", user: stpUserB, group: stpGroupB, side: Buy, typ: tc.typ, price: "50010", size: "1", mode: tc.mode})
+			logs := b.place(
+				stpOrder{
+					id:    "s1",
+					user:  stpUserB,
+					group: stpGroupB,
+					side:  Buy,
+					typ:   tc.typ,
+					price: "50010",
+					size:  "1",
+					mode:  tc.mode,
+				},
+			)
 			if tc.reject {
 				require.Len(t, logs, 1)
 				assert.Equal(t, protocol.RejectReasonInvalidPayload, logs[0].RejectReason)
@@ -281,8 +358,9 @@ func TestSTP_CancelBothFOKRefused(t *testing.T) {
 }
 
 // assertSTPCancel checks the Cancel log of a resting order that the book removed to prevent a self trade.
-func assertSTPCancel(t *testing.T, l OrderBookLog, id string, user uint64, remaining, visible string) {
+func assertSTPCancel(t *testing.T, l OrderBookLog, id, remaining, visible string) {
 	t.Helper()
+	const user = stpUserA
 	assert.Equal(t, protocol.LogTypeCancel, l.Type)
 	assert.Equal(t, protocol.CancelReasonSTP, l.CancelReason)
 	assert.Equal(t, id, l.OrderID)
@@ -336,7 +414,7 @@ func TestSelfTrade_Decision(t *testing.T) {
 	}
 }
 
-// TestSTP_CancelMaker_Limit (AC-1, AC-5, AC-6 SDK part): the taker meets m1 of its own group, which is cancelled, and
+// TestSTP_CancelMaker_Limit (AC-1, AC-5, AC-6 SDK part): the taker meets m1 of its own group, which is canceled, and
 // goes on to trade with m2.
 func TestSTP_CancelMaker_Limit(t *testing.T) {
 	t.Parallel()
@@ -345,9 +423,24 @@ func TestSTP_CancelMaker_Limit(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50010", size: "1.5", mode: cancelMaker})
-		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch, protocol.LogTypeOpen}, types(logs))
-		assertSTPCancel(t, logs[0], "m1", stpUserA, "1", "1")
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "50010",
+				size:  "1.5",
+				mode:  cancelMaker,
+			},
+		)
+		require.Equal(
+			t,
+			[]protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch, protocol.LogTypeOpen},
+			types(logs),
+		)
+		assertSTPCancel(t, logs[0], "m1", "1", "1")
 		assert.Equal(t, uint32(stpUserA%7), logs[0].MakerOrder.OmsShard)
 		assert.Equal(t, Sell, logs[0].Side)
 		assert.Equal(t, "50000", logs[0].Price.String())
@@ -366,10 +459,32 @@ func TestSTP_CancelMaker_Limit(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.rest("m1", stpUserA, stpGroupA, Sell, "50000", "2")
-		fill := b.place(stpOrder{id: "b1", user: stpUserB, group: stpGroupB, side: Buy, typ: Limit, price: "50000", size: "0.5", mode: cancelMaker})
+		fill := b.place(
+			stpOrder{
+				id:    "b1",
+				user:  stpUserB,
+				group: stpGroupB,
+				side:  Buy,
+				typ:   Limit,
+				price: "50000",
+				size:  "0.5",
+				mode:  cancelMaker,
+			},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeMatch}, types(fill))
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50000", size: "1", mode: cancelMaker})
-		assertSTPCancel(t, logs[0], "m1", stpUserA, "1.5", "1.5")
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "50000",
+				size:  "1",
+				mode:  cancelMaker,
+			},
+		)
+		assertSTPCancel(t, logs[0], "m1", "1.5", "1.5")
 		assert.Equal(t, "0.5", logs[0].MakerOrder.FilledSize.String())
 	})
 
@@ -377,7 +492,18 @@ func TestSTP_CancelMaker_Limit(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "b1", user: stpUserB, group: stpGroupB, side: Buy, typ: Limit, price: "50000", size: "1", mode: cancelMaker})
+		logs := b.place(
+			stpOrder{
+				id:    "b1",
+				user:  stpUserB,
+				group: stpGroupB,
+				side:  Buy,
+				typ:   Limit,
+				price: "50000",
+				size:  "1",
+				mode:  cancelMaker,
+			},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeMatch}, types(logs))
 		assert.Equal(t, "m1", logs[0].MakerOrder.ID)
 	})
@@ -386,16 +512,38 @@ func TestSTP_CancelMaker_Limit(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "a2", user: stpUserA, group: stpGroupB, side: Buy, typ: Limit, price: "50000", size: "1", mode: cancelMaker})
+		logs := b.place(
+			stpOrder{
+				id:    "a2",
+				user:  stpUserA,
+				group: stpGroupB,
+				side:  Buy,
+				typ:   Limit,
+				price: "50000",
+				size:  "1",
+				mode:  cancelMaker,
+			},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeOpen}, types(logs))
-		assertSTPCancel(t, logs[0], "m1", stpUserA, "1", "1")
+		assertSTPCancel(t, logs[0], "m1", "1", "1")
 	})
 
 	t.Run("mode none trades with the group's own order", func(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50000", size: "1", mode: stpNone})
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "50000",
+				size:  "1",
+				mode:  stpNone,
+			},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeMatch}, types(logs))
 	})
 }
@@ -410,7 +558,18 @@ func TestSTP_CancelTaker(t *testing.T) {
 		b := newSTPBook(t)
 		b.fixture()
 		before := b.state()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50010", size: "1.5", mode: cancelTaker})
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "50010",
+				size:  "1.5",
+				mode:  cancelTaker,
+			},
+		)
 		require.Len(t, logs, 1)
 		assertReject(t, logs[0], protocol.RejectReasonSelfTradePrevented, "1.5")
 		assert.Equal(t, "s1", logs[0].OrderID)
@@ -425,7 +584,18 @@ func TestSTP_CancelTaker(t *testing.T) {
 		b := newSTPBook(t)
 		b.fixture()
 		b.rest("m0", stpUserB, stpGroupB, Sell, "49990", "0.4")
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50010", size: "1.5", mode: cancelTaker})
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "50010",
+				size:  "1.5",
+				mode:  cancelTaker,
+			},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeMatch, protocol.LogTypeReject}, types(logs))
 		assert.Equal(t, "0.4", logs[0].MatchSize.String())
 		assertReject(t, logs[1], protocol.RejectReasonSelfTradePrevented, "1.1")
@@ -433,16 +603,27 @@ func TestSTP_CancelTaker(t *testing.T) {
 	})
 }
 
-// TestSTP_CancelBoth (AC-4 SDK part): the maker is cancelled first, then the taker ends.
+// TestSTP_CancelBoth (AC-4 SDK part): the maker is canceled first, then the taker ends.
 func TestSTP_CancelBoth(t *testing.T) {
 	t.Parallel()
 
 	b := newSTPBook(t)
 	b.fixture()
 	seq := b.book.SeqID()
-	logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50010", size: "1.5", mode: cancelBoth})
+	logs := b.place(
+		stpOrder{
+			id:    "s1",
+			user:  stpUserS,
+			group: stpGroupA,
+			side:  Buy,
+			typ:   Limit,
+			price: "50010",
+			size:  "1.5",
+			mode:  cancelBoth,
+		},
+	)
 	require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeReject}, types(logs))
-	assertSTPCancel(t, logs[0], "m1", stpUserA, "1", "1")
+	assertSTPCancel(t, logs[0], "m1", "1", "1")
 	assertReject(t, logs[1], protocol.RejectReasonSelfTradePrevented, "1.5")
 	assert.Equal(t, seq+1, b.book.SeqID())
 	assert.Equal(t, 1, b.book.OrderCount(), "only m2 is left")
@@ -456,7 +637,18 @@ func TestSTP_PostOnly_NotCancelled(t *testing.T) {
 	b := newSTPBook(t)
 	b.rest("a1", stpUserA, stpGroupA, Buy, "49000", "1")
 	before := b.state()
-	logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Sell, typ: PostOnly, price: "49000", size: "1", mode: cancelMaker})
+	logs := b.place(
+		stpOrder{
+			id:    "s1",
+			user:  stpUserS,
+			group: stpGroupA,
+			side:  Sell,
+			typ:   PostOnly,
+			price: "49000",
+			size:  "1",
+			mode:  cancelMaker,
+		},
+	)
 	require.Len(t, logs, 1)
 	assertReject(t, logs[0], protocol.RejectReasonPostOnlyMatch, "1")
 	assert.Equal(t, before.snap, b.book.Snapshot(), "a1 is as it was")
@@ -464,7 +656,7 @@ func TestSTP_PostOnly_NotCancelled(t *testing.T) {
 }
 
 // TestSTP_MarketAndIOC (AC-10 SDK part): the takers that never rest meet the same rule, and it is applied after the
-// price bound, so an order beyond the bound is not cancelled.
+// price bound, so an order beyond the bound is not canceled.
 func TestSTP_MarketAndIOC(t *testing.T) {
 	t.Parallel()
 
@@ -472,27 +664,51 @@ func TestSTP_MarketAndIOC(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Market, size: "1", mode: cancelMaker})
+		logs := b.place(
+			stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Market, size: "1", mode: cancelMaker},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch}, types(logs))
-		assertSTPCancel(t, logs[0], "m1", stpUserA, "1", "1")
+		assertSTPCancel(t, logs[0], "m1", "1", "1")
 		assert.Equal(t, "50010", logs[1].Price.String())
 	})
 
-	t.Run("market with a protection price stops after cancelling", func(t *testing.T) {
+	t.Run("market with a protection price stops after canceling", func(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Market, size: "1", price: "50000", mode: cancelMaker})
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Market,
+				size:  "1",
+				price: "50000",
+				mode:  cancelMaker,
+			},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeReject}, types(logs))
 		assertReject(t, logs[1], protocol.RejectReasonPriceProtection, "1")
 	})
 
-	t.Run("a maker beyond the protection price is not cancelled", func(t *testing.T) {
+	t.Run("a maker beyond the protection price is not canceled", func(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
 		before := b.state()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Market, size: "1", price: "49999", mode: cancelMaker})
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Market,
+				size:  "1",
+				price: "49999",
+				mode:  cancelMaker,
+			},
+		)
 		require.Equal(t, []protocol.LogType{protocol.LogTypeReject}, types(logs))
 		assertReject(t, logs[0], protocol.RejectReasonPriceProtection, "1")
 		assert.Equal(t, before, b.state())
@@ -502,8 +718,22 @@ func TestSTP_MarketAndIOC(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Market, quote: "60000", mode: cancelMaker})
-		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch, protocol.LogTypeReject}, types(logs))
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Market,
+				quote: "60000",
+				mode:  cancelMaker,
+			},
+		)
+		require.Equal(
+			t,
+			[]protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch, protocol.LogTypeReject},
+			types(logs),
+		)
 		assert.Equal(t, "1", logs[1].MatchSize.String())
 		assert.Equal(t, "9990", logs[2].QuoteRemaining.String())
 	})
@@ -512,7 +742,17 @@ func TestSTP_MarketAndIOC(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Market, quote: "60000", mode: cancelTaker})
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Market,
+				quote: "60000",
+				mode:  cancelTaker,
+			},
+		)
 		require.Len(t, logs, 1)
 		assert.Equal(t, protocol.RejectReasonSelfTradePrevented, logs[0].RejectReason)
 		assert.Equal(t, "60000", logs[0].QuoteRemaining.String())
@@ -523,8 +763,23 @@ func TestSTP_MarketAndIOC(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: IOC, price: "50010", size: "1.5", mode: cancelMaker})
-		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch, protocol.LogTypeReject}, types(logs))
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   IOC,
+				price: "50010",
+				size:  "1.5",
+				mode:  cancelMaker,
+			},
+		)
+		require.Equal(
+			t,
+			[]protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeMatch, protocol.LogTypeReject},
+			types(logs),
+		)
 		assert.Equal(t, "1", logs[1].MatchSize.String())
 		assertReject(t, logs[2], protocol.RejectReasonNoLiquidity, "0.5")
 	})
@@ -553,6 +808,7 @@ func TestSTP_DepthVersion(t *testing.T) {
 	t.Parallel()
 
 	run := func(t *testing.T, mode STPMode, wantStep uint64) *dlHarness {
+		t.Helper()
 		h := newDLHarness(t)
 		for _, o := range []stpOrder{
 			{id: "m1", user: stpUserA, group: stpGroupA, side: Sell, price: "50000", size: "1"},
@@ -563,7 +819,19 @@ func TestSTP_DepthVersion(t *testing.T) {
 			h.apply(func(b *OrderBook) (*LogBatch, error) { return b.PlaceOrder(req) })
 		}
 		before := h.book.SeqID()
-		req := stpBookRequest(h, stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50010", size: "1.5", mode: mode})
+		req := stpBookRequest(
+			h,
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "50010",
+				size:  "1.5",
+				mode:  mode,
+			},
+		)
 		logs := h.apply(func(b *OrderBook) (*LogBatch, error) { return b.PlaceOrder(req) })
 		assert.Equal(t, before+wantStep, h.book.SeqID())
 		for _, l := range logs {
@@ -622,7 +890,7 @@ func stpBookRequest(h *dlHarness, o stpOrder) *protocol.PlaceOrderRequest {
 	return req
 }
 
-// TestSTP_Iceberg: a cancelled iceberg maker goes whole, hidden size included, and does not reload; an iceberg taker
+// TestSTP_Iceberg: a canceled iceberg maker goes whole, hidden size included, and does not reload; an iceberg taker
 // reports its whole total.
 func TestSTP_Iceberg(t *testing.T) {
 	t.Parallel()
@@ -630,10 +898,38 @@ func TestSTP_Iceberg(t *testing.T) {
 	t.Run("maker", func(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
-		b.place(stpOrder{id: "ice", user: stpUserA, group: stpGroupA, side: Sell, typ: Limit, price: "50000", size: "5", visible: "1", mode: stpNone})
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50000", size: "1", mode: cancelMaker})
-		require.Equal(t, []protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeOpen}, types(logs), "no reload open")
-		assertSTPCancel(t, logs[0], "ice", stpUserA, "5", "1")
+		b.place(
+			stpOrder{
+				id:      "ice",
+				user:    stpUserA,
+				group:   stpGroupA,
+				side:    Sell,
+				typ:     Limit,
+				price:   "50000",
+				size:    "5",
+				visible: "1",
+				mode:    stpNone,
+			},
+		)
+		logs := b.place(
+			stpOrder{
+				id:    "s1",
+				user:  stpUserS,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "50000",
+				size:  "1",
+				mode:  cancelMaker,
+			},
+		)
+		require.Equal(
+			t,
+			[]protocol.LogType{protocol.LogTypeCancel, protocol.LogTypeOpen},
+			types(logs),
+			"no reload open",
+		)
+		assertSTPCancel(t, logs[0], "ice", "5", "1")
 		assert.Equal(t, "4", logs[0].MakerOrder.HiddenSize.String())
 		assert.Zero(t, b.book.LevelSize(Sell, dec("50000")).Sign())
 		_, ok := b.book.Order("ice")
@@ -644,7 +940,19 @@ func TestSTP_Iceberg(t *testing.T) {
 		t.Parallel()
 		b := newSTPBook(t)
 		b.fixture()
-		logs := b.place(stpOrder{id: "s1", user: stpUserS, group: stpGroupA, side: Buy, typ: Limit, price: "50010", size: "5", visible: "1", mode: cancelTaker})
+		logs := b.place(
+			stpOrder{
+				id:      "s1",
+				user:    stpUserS,
+				group:   stpGroupA,
+				side:    Buy,
+				typ:     Limit,
+				price:   "50010",
+				size:    "5",
+				visible: "1",
+				mode:    cancelTaker,
+			},
+		)
 		require.Len(t, logs, 1)
 		assertReject(t, logs[0], protocol.RejectReasonSelfTradePrevented, "5")
 	})
@@ -658,8 +966,15 @@ func TestSTP_AmendRematch(t *testing.T) {
 		b.seq++
 		b.ts++
 		batch, err := b.book.AmendOrder(&protocol.AmendOrderRequest{
-			BaseCommand: protocol.BaseCommand{CommandID: fmt.Sprintf("amend-%d", b.seq), MarketID: "BTC-USDT", UserID: stpUserA, Timestamp: b.ts},
-			OrderID:     id, NewPrice: dec(price), StepSize: dec("0.001"),
+			BaseCommand: protocol.BaseCommand{
+				CommandID: fmt.Sprintf("amend-%d", b.seq),
+				MarketID:  "BTC-USDT",
+				UserID:    stpUserA,
+				Timestamp: b.ts,
+			},
+			OrderID:  id,
+			NewPrice: dec(price),
+			StepSize: dec("0.001"),
 		})
 		require.NoError(b.t, err)
 		out := make([]OrderBookLog, 0, len(batch.Logs))
@@ -669,9 +984,32 @@ func TestSTP_AmendRematch(t *testing.T) {
 		return out
 	}
 	setup := func(t *testing.T, mode STPMode) *stpBook {
+		t.Helper()
 		b := newSTPBook(t)
-		b.place(stpOrder{id: "a-ask", user: stpUserA, group: stpGroupA, side: Sell, typ: Limit, price: "50100", size: "1", mode: stpNone})
-		b.place(stpOrder{id: "a-bid", user: stpUserA, group: stpGroupA, side: Buy, typ: Limit, price: "49900", size: "1", mode: mode})
+		b.place(
+			stpOrder{
+				id:    "a-ask",
+				user:  stpUserA,
+				group: stpGroupA,
+				side:  Sell,
+				typ:   Limit,
+				price: "50100",
+				size:  "1",
+				mode:  stpNone,
+			},
+		)
+		b.place(
+			stpOrder{
+				id:    "a-bid",
+				user:  stpUserA,
+				group: stpGroupA,
+				side:  Buy,
+				typ:   Limit,
+				price: "49900",
+				size:  "1",
+				mode:  mode,
+			},
+		)
 		return b
 	}
 
@@ -690,8 +1028,12 @@ func TestSTP_AmendRematch(t *testing.T) {
 		t.Parallel()
 		b := setup(t, cancelMaker)
 		logs := amendTo(b, "a-bid", "50100")
-		require.Equal(t, []protocol.LogType{protocol.LogTypeAmend, protocol.LogTypeCancel, protocol.LogTypeOpen}, types(logs))
-		assertSTPCancel(t, logs[1], "a-ask", stpUserA, "1", "1")
+		require.Equal(
+			t,
+			[]protocol.LogType{protocol.LogTypeAmend, protocol.LogTypeCancel, protocol.LogTypeOpen},
+			types(logs),
+		)
+		assertSTPCancel(t, logs[1], "a-ask", "1", "1")
 		_, ok := b.book.Order("a-bid")
 		assert.True(t, ok)
 	})
@@ -705,8 +1047,15 @@ func TestSTP_AmendRematch(t *testing.T) {
 		t.Parallel()
 		b := setup(t, cancelTaker)
 		batch, err := b.book.AmendOrder(&protocol.AmendOrderRequest{
-			BaseCommand: protocol.BaseCommand{CommandID: "shrink", MarketID: "BTC-USDT", UserID: stpUserA, Timestamp: b.ts + 1},
-			OrderID:     "a-bid", NewSize: dec("0.5"), StepSize: dec("0.001"),
+			BaseCommand: protocol.BaseCommand{
+				CommandID: "shrink",
+				MarketID:  "BTC-USDT",
+				UserID:    stpUserA,
+				Timestamp: b.ts + 1,
+			},
+			OrderID:  "a-bid",
+			NewSize:  dec("0.5"),
+			StepSize: dec("0.001"),
 		})
 		require.NoError(t, err)
 		require.Len(t, batch.Logs, 1)

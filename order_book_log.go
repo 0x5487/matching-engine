@@ -136,7 +136,7 @@ type OrderBookLog struct {
 	// the same reason: only it carries the order's routing and filled size. Zero on every other log.
 	MakerOrder Order `json:"maker_order,omitzero"`
 	// CancelReason is why a Cancel log removed its order: the owner asked (user) or the book prevented a self trade
-	// (stp). Empty on every other log. An stp cancel also carries the cancelled order in MakerOrder, which holds its
+	// (stp). Empty on every other log. An stp cancel also carries the canceled order in MakerOrder, which holds its
 	// routing and filled size.
 	CancelReason protocol.CancelReason `json:"cancel_reason,omitempty"`
 	RejectReason protocol.RejectReason `json:"reject_reason,omitempty"`

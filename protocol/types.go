@@ -129,7 +129,7 @@ type CancelReason string
 const (
 	// CancelReasonUser is a cancel the order's owner asked for.
 	CancelReasonUser CancelReason = "user"
-	// CancelReasonSTP is a resting order the book cancelled to prevent a self trade.
+	// CancelReasonSTP is a resting order the book canceled to prevent a self trade.
 	CancelReasonSTP CancelReason = "stp"
 )
 

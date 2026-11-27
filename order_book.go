@@ -1124,7 +1124,7 @@ func (book *OrderBook) handleFOKOrder(commandID string, order *Order, timestamp 
 // fokFillableAfterSTP reports whether a FOK taker can be filled whole before self-trade prevention stops it. It only
 // reads the book: a taker that cannot be filled leaves no trace.
 //
-//   - cancel_maker skips the orders of its own user or group: they are cancelled on the way. Every other order counts
+//   - cancel_maker skips the orders of its own user or group: they are canceled on the way. Every other order counts
 //     its visible and its hidden size, since a reload goes to the back of its level and is still reached.
 //   - cancel_taker is stopped at the first order of its own. Levels before that one are eaten whole. At that order's
 //     level, only what is ahead of it can fill the taker, and an iceberg ahead of it counts its visible size alone: the
