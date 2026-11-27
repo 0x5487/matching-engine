@@ -52,6 +52,7 @@ func main() {
 	// 2. Place a Sell Order synchronously
 	// Note: Timestamp must come from your sequencer (e.g. NATS JetStream meta.Timestamp)
 	sellBatch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-sell-1",
 			MarketID:  "BTC-USDT",
@@ -72,6 +73,7 @@ func main() {
 
 	// 3. Place a Matching Buy Order synchronously (matches immediately)
 	buyBatch, err := book.PlaceOrder(&protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "cmd-buy-1",
 			MarketID:  "BTC-USDT",
@@ -150,6 +152,7 @@ func main() {
 
 	// 5. Place a Sell Limit Order
 	sellReq := &protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "sell-1-cmd",
 			MarketID:  "BTC-USDT",
@@ -169,6 +172,7 @@ func main() {
 
 	// 6. Place a Buy Limit Order (Matches immediately)
 	buyReq := &protocol.PlaceOrderRequest{
+		STPMode: protocol.STPModeNone,
 		BaseCommand: protocol.BaseCommand{
 			CommandID: "buy-1-cmd",
 			MarketID:  "BTC-USDT",
@@ -279,6 +283,7 @@ func main() {
 // MarshalRequest derives the wire CommandType from the concrete Go type,
 // so cross-process dispatch is always correct.
 req := &protocol.PlaceOrderRequest{
+    STPMode: protocol.STPModeNone,
     BaseCommand: protocol.BaseCommand{
         CommandID: "sell-1-cmd",
         MarketID:  "BTC-USDT",
@@ -308,6 +313,7 @@ decoded, err := protocol.UnmarshalRequest(data)
   - **Asynchronous Mode (`engine.PlaceOrderAsync`, etc.)**: Enqueues work into the Disruptor MPSC ring buffer. A returned `error` means enqueue failure, not business rejection.
 - Every request must carry an upstream-assigned non-empty `CommandID`. Engine helpers reject empty command IDs before enqueue.
 - Business-level failures are emitted as `OrderBookLog` entries with `Type == protocol.LogTypeReject`.
+- **Self-trade prevention mode is required**: every `PlaceOrderRequest` names an `STPMode`. Zero is refused with `invalid_payload` (the book does not guess), and so is `CancelBoth` with a `FOK` order. See [Self-Trade Prevention](#self-trade-prevention).
 - **Canonical price levels**: `100`, `100.0` and `100.00` are one level. The book keys each price by its canonical value (the 128-bit coefficient with trailing zeros removed) and computes that key once when the order enters, at placement or amend. A price whose coefficient needs more than 128 bits has no such key; `PlaceOrder` and `AmendOrder` refuse it with `invalid_payload` before the book or the depth version moves. Keep prices within that range and write them without a huge run of trailing zeros. A snapshot containing a price the book now refuses is not restorable; discard it and rebuild from the command log.
 - Requests sent to a missing market generate a reject event with `RejectReasonMarketNotFound`.
 - Unknown query types will return `ErrUnknownQuery` through the `Future.Wait()` call.
@@ -376,6 +382,28 @@ tests pin this for every order type, including post-only and iceberg makers,
 market orders by size and by quote, several levels, partial fills and an amended
 price.
 
+### Self-Trade Prevention
+
+An order carries an `STPMode` and an `STPGroup`. When a taker would trade with a resting order of the **same `UserID`, or of the same non-zero `STPGroup`**, the taker's mode decides; the resting order's own mode is never read for that.
+
+| `STPMode` | Value | What happens to the resting order | What happens to the taker |
+|-----------|-------|-----------------------------------|---------------------------|
+| `STPModeCancelMaker` | 1 | Cancelled (hidden iceberg size included, no reload) | Walks on to the next order |
+| `STPModeCancelTaker` | 2 | Stays | Its remainder ends with a Reject, `self_trade_prevented` |
+| `STPModeCancelBoth` | 3 | Cancelled | Its remainder ends with a Reject, `self_trade_prevented` |
+| `STPModeNone` | 4 | Stays | Trades as if there were no prevention |
+| zero | 0 | not a mode | The whole order is refused, `invalid_payload`, and the book does not move |
+
+- **Group zero is no group.** Two orders that both have `STPGroup == 0` are not the same group; only the same `UserID` counts then.
+- **Cancelled resting order.** The book writes a Cancel log with `CancelReason == stp`. Its `OrderID`, `UserID`, `Side`, `Price` and `Type` are the cancelled order's; `Remaining` is its whole total, visible plus hidden; `VisibleRemoved` is the visible part, the only part that was depth; `MakerOrder` is a copy with the order's `OmsShard` and `FilledSize`. A user's own cancel has `CancelReason == user` and no `MakerOrder`.
+- **Ended taker.** A Reject log with `RejectReason == self_trade_prevented`, carrying `Side`, `Price`, `OrderType` and the unfilled `Remaining` (or `QuoteRemaining` for a quote-sized market order). What the taker traded before it met the order stands. With `cancel_both` the Cancel log comes first.
+- **Depth version.** One call moves the version by one, as everywhere: a cancelled order, the trades and the rest of the taker share it. A `cancel_taker` that only ends the taker moves no depth.
+- **Where it is checked.** After the price bound (a market order's protection price, an IOC or limit price), so an order beyond the bound is never cancelled. Post-only is unchanged: if it would trade it is refused whole, whoever the other side is, and nothing is cancelled.
+- **FOK.** The price-level totals are checked first, with the same reasons as ever. With `cancel_maker` or `cancel_taker` the book then walks the orders and checks what the taker can really fill: `cancel_maker` leaves its own orders out; `cancel_taker` can only fill what lies before its first own order, and an iceberg at that order's price counts its visible size alone (its reload queues behind). A taker that cannot be filled whole is refused `insufficient_size` and the book is untouched.
+- **Amend.** An amend that loses priority matches again with the `STPMode` and `STPGroup` the order was placed with.
+- **Snapshots.** Both fields are saved with a resting order. `Restore` refuses a resting order whose `STPMode` is zero.
+- **Wire.** `MarshalRequest` writes `STPGroup` (8 bytes) and `STPMode` (1 byte) right after `OmsShard`.
+
 ### Step Size
 
 `StepSize` is the unit of account for the base asset. A base balance has to be a
@@ -400,6 +428,7 @@ checks no quantity and needs no step.
 // the resulting balance is a whole number of steps; anything left over stays as
 // quote and is reported back to the caller through the reject log.
 req := &protocol.PlaceOrderRequest{
+	STPMode: protocol.STPModeNone,
 	OrderType: protocol.OrderTypeMarket,
 	Side:      protocol.SideBuy,
 	QuoteSize: udecimal.MustFromInt64(100, 0), // 100 USDT
@@ -450,7 +479,8 @@ Each quantity field of `OrderBookLog` has one meaning. A log leaves the fields t
 | `VisibleAdded` | the visible size an open puts on the book (the visible part of `Remaining`) | `Open` |
 | `VisibleRemoved` | the visible size a cancel or an amend takes off the book, at `OldPrice` | `Cancel`, `Amend` |
 | `QuoteRemaining` | the quote a quote-sized market order did not spend | `Reject` (quote-sized; never set on a quantity-sized reject) |
-| `MakerOrder` | the maker of the trade as it is after the trade and before any replenish it triggers: its `ID` and `UserID`, its routing, its `Size` (visible) and `HiddenSize` left, and its `FilledSize`. It is the only place a match names its maker | `Match` |
+| `MakerOrder` | the maker of the trade as it is after the trade and before any replenish it triggers: its `ID` and `UserID`, its routing, its `Size` (visible) and `HiddenSize` left, and its `FilledSize`. It is the only place a match names its maker. A cancel with `CancelReason` `stp` fills it with the cancelled order as it was | `Match`, `Cancel` (stp) |
+| `CancelReason` | why a cancel removed its order: `user` (the owner asked) or `stp` (the book prevented a self trade). Empty on every other log | `Cancel` |
 
 `Price`, `OldPrice`, `Amount` and the identifiers keep their usual meaning. `Open` and `Cancel` do not use `Amount`; `Amount` is the quote of a match only.
 
