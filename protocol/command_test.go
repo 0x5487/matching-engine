@@ -43,6 +43,8 @@ var happyPathRequests = []struct {
 			TakerFeeRate: udecimal.MustParse("0.0012"),
 			BaseAsset:    "BTC",
 			QuoteAsset:   "USDT",
+			STPMode:      STPModeCancelBoth,
+			STPGroup:     2000010001,
 		},
 	},
 	{
@@ -478,4 +480,24 @@ func TestAmendOrderStepSizeRoundTrip(t *testing.T) {
 		require.Equal(t, in.NewSize.String(), got.NewSize.String())
 		require.Equal(t, in.StepSize.String(), got.StepSize.String(), "step %s", step)
 	}
+}
+
+// TestPlaceOrderRequest_STPFieldsSitAfterOmsShard pins the wire position of the STP fields: eight bytes of group and one
+// of mode, straight after the four bytes of the OMS shard. A round trip alone would pass with the two fields swapped
+// on both sides.
+func TestPlaceOrderRequest_STPFieldsSitAfterOmsShard(t *testing.T) {
+	t.Parallel()
+
+	data, err := MarshalRequest(&PlaceOrderRequest{
+		BaseCommand: BaseCommand{CommandID: "c", MarketID: "m", Timestamp: 1},
+		OrderID:     "o",
+		Side:        SideBuy,
+		OrderType:   OrderTypeLimit,
+		OmsShard:    0x01020304,
+		STPMode:     STPModeCancelTaker,
+		STPGroup:    0x1112131415161718,
+	})
+	require.NoError(t, err)
+	want := []byte{1, 2, 3, 4, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, uint8(STPModeCancelTaker)}
+	require.Equal(t, 1, bytes.Count(data, want), "omsShard, stpGroup and stpMode are adjacent on the wire")
 }

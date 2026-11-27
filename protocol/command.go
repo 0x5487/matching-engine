@@ -27,6 +27,8 @@ const (
 const (
 	stringLenSize    = 2
 	omsShardSize     = 4
+	stpGroupSize     = 8
+	stpModeSize      = 1
 	payloadLenSize   = 4
 	versionSize      = 1
 	userIDSize       = 8
@@ -113,6 +115,11 @@ type PlaceOrderRequest struct {
 	TakerFeeRate udecimal.Decimal `json:"taker_fee_rate"`
 	BaseAsset    string           `json:"base_asset"`
 	QuoteAsset   string           `json:"quote_asset"`
+	// STPMode is required: zero is refused as invalid_payload, and CancelBoth with FOK is refused too. STPGroup is the
+	// order's self-trade group; zero means no group, so only the same UserID counts as a self trade. The book keeps both
+	// on the resting order.
+	STPMode  STPMode `json:"stp_mode"`
+	STPGroup uint64  `json:"stp_group"`
 }
 
 // Base returns the embedded BaseCommand.
@@ -180,7 +187,7 @@ func MarshalRequest(req any) ([]byte, error) {
 			return nil, errStringTooLong
 		}
 		// side(1) + orderType(1) + orderID(string) + price(string) + size(string) + visibleSize(string) + quoteSize(string) + stepSize(string)
-		// + omsShard(uint32) + makerFeeRate(string) + takerFeeRate(string) + baseAsset(string) + quoteAsset(string)
+		// + omsShard(uint32) + stpGroup(uint64) + stpMode(1) + makerFeeRate(string) + takerFeeRate(string) + baseAsset(string) + quoteAsset(string)
 		priceStr := r.Price.String()
 		sizeStr := r.Size.String()
 		visStr := r.VisibleSize.String()
@@ -200,7 +207,7 @@ func MarshalRequest(req any) ([]byte, error) {
 			quoteStr,
 		) + len(
 			stepStr,
-		) + omsShardSize + len(makerRateStr) + len(takerRateStr) + len(r.BaseAsset) + len(r.QuoteAsset)
+		) + omsShardSize + stpGroupSize + stpModeSize + len(makerRateStr) + len(takerRateStr) + len(r.BaseAsset) + len(r.QuoteAsset)
 		buf := make([]byte, pSize)
 		offset := 0
 		buf[offset] = sideToUint8(r.Side)
@@ -239,6 +246,10 @@ func MarshalRequest(req any) ([]byte, error) {
 		offset += n
 		binary.BigEndian.PutUint32(buf[offset:], r.OmsShard)
 		offset += omsShardSize
+		binary.BigEndian.PutUint64(buf[offset:], r.STPGroup)
+		offset += stpGroupSize
+		buf[offset] = uint8(r.STPMode)
+		offset += stpModeSize
 		n, err = writeString(buf[offset:], makerRateStr)
 		if err != nil {
 			return nil, err
@@ -496,6 +507,13 @@ func UnmarshalRequest(data []byte) (any, error) {
 		}
 		omsShard := binary.BigEndian.Uint32(pData[pOffset:])
 		pOffset += omsShardSize
+		if len(pData[pOffset:]) < stpGroupSize+stpModeSize {
+			return nil, io.ErrUnexpectedEOF
+		}
+		stpGroup := binary.BigEndian.Uint64(pData[pOffset:])
+		pOffset += stpGroupSize
+		stpMode := STPMode(pData[pOffset])
+		pOffset += stpModeSize
 		makerRateStr, n, err := readString(pData[pOffset:])
 		if err != nil {
 			return nil, err
@@ -539,6 +557,8 @@ func UnmarshalRequest(data []byte) (any, error) {
 			TakerFeeRate: takerRate,
 			BaseAsset:    baseAsset,
 			QuoteAsset:   quoteAsset,
+			STPMode:      stpMode,
+			STPGroup:     stpGroup,
 		}, nil
 	case CmdCancelOrder:
 		orderID, _, err := readString(pData)
