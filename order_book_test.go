@@ -16,6 +16,8 @@ const (
 
 func newPlaceCmd(id string, ot protocol.OrderType, s protocol.Side, price, size float64) *protocol.PlaceOrderRequest {
 	return &protocol.PlaceOrderRequest{
+		STPMode:     protocol.STPModeNone,
+		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{},
 		OrderID:     id,
 		OrderType:   ot,
@@ -27,6 +29,7 @@ func newPlaceCmd(id string, ot protocol.OrderType, s protocol.Side, price, size 
 
 func newAmendCmd(id string, price, size float64) *protocol.AmendOrderRequest { //nolint:unparam
 	return &protocol.AmendOrderRequest{
+		StepSize:    testStepSize,
 		BaseCommand: protocol.BaseCommand{},
 		OrderID:     id,
 		NewPrice:    udecimal.MustFromFloat64(price),
@@ -89,7 +92,7 @@ func testAmend(
 func createTestOrderBook(t *testing.T) *OrderBook {
 	t.Helper()
 	publishTrader := NewMemoryPublishLog()
-	orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+	orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 	testPlace(orderBook, 101, "cmd-buy-1", 1, newPlaceCmd("buy-1", Limit, Buy, 90, 1))
 	testPlace(orderBook, 102, "cmd-buy-2", 1, newPlaceCmd("buy-2", Limit, Buy, 80, 1))
@@ -108,10 +111,7 @@ func TestLimitOrders(t *testing.T) {
 	t.Run("take all orders", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 
-		// Verify initial LastCmdSeqID is 0
-		assert.Equal(t, uint64(0), testOrderBook.LastCmdSeqID())
-
-		// Send command with SeqID
+		// Send a command
 		params := &protocol.PlaceOrderRequest{
 			OrderID:   "buyAll",
 			OrderType: Limit,
@@ -121,12 +121,13 @@ func TestLimitOrders(t *testing.T) {
 		}
 		testOrderBook.processCommand(&InputEvent{
 			Request: &protocol.PlaceOrderRequest{
+				STPMode:  protocol.STPModeNone,
+				StepSize: testStepSize,
 				BaseCommand: protocol.BaseCommand{
 					MarketID:  testOrderBook.marketID,
 					CommandID: "cmd-buyAll",
 					UserID:    300,
 					Timestamp: 1,
-					SeqID:     100,
 				},
 				OrderID:   params.OrderID,
 				OrderType: params.OrderType,
@@ -135,9 +136,6 @@ func TestLimitOrders(t *testing.T) {
 				Size:      params.Size,
 			},
 		})
-
-		// Verify LastCmdSeqID was updated
-		assert.Equal(t, uint64(100), testOrderBook.LastCmdSeqID())
 
 		memoryPublishTrader, ok := testOrderBook.publisher.(*MemoryPublishLog)
 		require.True(t, ok)
@@ -149,20 +147,20 @@ func TestLimitOrders(t *testing.T) {
 		// Verify Match Logs
 		match1 := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeMatch, match1.Type)
-		assert.Equal(t, "sell-1", match1.MakerOrderID)
-		assert.Equal(t, uint64(201), match1.MakerUserID)
+		assert.Equal(t, "sell-1", match1.MakerOrder.ID)
+		assert.Equal(t, uint64(201), match1.MakerOrder.UserID)
 		assert.Equal(t, "buyAll", match1.OrderID)
 		assert.Equal(t, uint64(300), match1.UserID)
 
 		match2 := memoryPublishTrader.Get(7)
 		assert.Equal(t, protocol.LogTypeMatch, match2.Type)
-		assert.Equal(t, "sell-2", match2.MakerOrderID)
-		assert.Equal(t, uint64(202), match2.MakerUserID)
+		assert.Equal(t, "sell-2", match2.MakerOrder.ID)
+		assert.Equal(t, uint64(202), match2.MakerOrder.UserID)
 
 		match3 := memoryPublishTrader.Get(8)
 		assert.Equal(t, protocol.LogTypeMatch, match3.Type)
-		assert.Equal(t, "sell-3", match3.MakerOrderID)
-		assert.Equal(t, uint64(203), match3.MakerUserID)
+		assert.Equal(t, "sell-3", match3.MakerOrder.ID)
+		assert.Equal(t, uint64(203), match3.MakerOrder.UserID)
 	})
 
 	t.Run("MatchLimitOrder", func(t *testing.T) {
@@ -177,6 +175,8 @@ func TestLimitOrders(t *testing.T) {
 	t.Run("AddLimitOrder", func(t *testing.T) {
 		orderBook := createTestOrderBook(t)
 		testPlace(orderBook, 104, "cmd-new-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "new-1",
 			OrderType: Limit,
 			Side:      Buy,
@@ -215,15 +215,15 @@ func TestLimitOrders(t *testing.T) {
 		// Verify Match Logs
 		match1 := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeMatch, match1.Type)
-		assert.Equal(t, "buy-1", match1.MakerOrderID)
-		assert.Equal(t, uint64(101), match1.MakerUserID)
+		assert.Equal(t, "buy-1", match1.MakerOrder.ID)
+		assert.Equal(t, uint64(101), match1.MakerOrder.UserID)
 		assert.Equal(t, "sell-match", match1.OrderID)
 		assert.Equal(t, uint64(204), match1.UserID)
 
 		match2 := memoryPublishTrader.Get(7)
 		assert.Equal(t, protocol.LogTypeMatch, match2.Type)
-		assert.Equal(t, "buy-2", match2.MakerOrderID)
-		assert.Equal(t, uint64(102), match2.MakerUserID)
+		assert.Equal(t, "buy-2", match2.MakerOrder.ID)
+		assert.Equal(t, uint64(102), match2.MakerOrder.UserID)
 	})
 
 	t.Run("take all orders and finish as cancel because of price", func(t *testing.T) {
@@ -248,12 +248,14 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("take all orders using quote size", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 2, "cmd-market-buy", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   orderIDMarketBuy,
 			OrderType: Market,
 			Side:      Buy,
 			Price:     udecimal.Zero,
 			Size:      udecimal.Zero,
 			QuoteSize: udecimal.MustFromInt64(360, 0),
+			StepSize:  udecimal.MustFromInt64(1, 0),
 		})
 
 		memoryPublishTrader, ok := testOrderBook.publisher.(*MemoryPublishLog)
@@ -266,6 +268,8 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("take some orders", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-mysell", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "mysell",
 			OrderType: Market,
 			Side:      Sell,
@@ -284,75 +288,89 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("QuoteSize mode - buy with quote amount", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-quote-buy", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   "market-quote-buy",
 			OrderType: Market,
 			Side:      Buy,
 			Price:     udecimal.Zero,
 			Size:      udecimal.Zero,
 			QuoteSize: udecimal.MustParse("0.04"),
+			StepSize:  udecimal.MustParse("0.000001"),
 		})
 
 		memoryPublishTrader, ok := testOrderBook.publisher.(*MemoryPublishLog)
 		require.True(t, ok)
 		assert.Equal(t, 8, memoryPublishTrader.Count())
 
+		// 0.04 quote against an offer of 110 is 0.0003636...; at a 0.000001 step
+		// that floors to 363 whole steps, or 0.000363, which costs 0.03993 and
+		// leaves 0.00007. At 120 that remainder is 5.8e-7, under one step, so
+		// there is nothing left to match and the remainder goes back unfrozen.
 		match1 := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeMatch, match1.Type)
 		assert.Equal(t, "110", match1.Price.String())
-		assert.Equal(t, "0.0003636363636363636", match1.Size.String())
-		assert.Equal(t, "0.039999999999999996", match1.Amount.String())
+		assert.Equal(t, "0.000363", match1.MatchSize.String())
+		assert.Equal(t, "0.03993", match1.Amount.String())
 
 		reject := memoryPublishTrader.Get(7)
 		assert.Equal(t, protocol.LogTypeReject, reject.Type)
 		assert.Equal(t, protocol.RejectReasonNoLiquidity, reject.RejectReason)
-		assert.Equal(t, "0.000000000000000004", reject.Size.String())
+		assert.Equal(t, "0.00007", reject.QuoteRemaining.String())
 	})
 
 	t.Run("QuoteSize mode - partial fill of maker order", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-quote-partial", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   "market-quote-partial",
 			OrderType: Market,
 			Side:      Buy,
 			Price:     udecimal.Zero,
 			Size:      udecimal.Zero,
 			QuoteSize: udecimal.MustParse("55"),
+			StepSize:  udecimal.MustParse("0.1"),
 		})
 
 		memoryPublishTrader, ok := testOrderBook.publisher.(*MemoryPublishLog)
 		require.True(t, ok)
 		assert.Equal(t, 7, memoryPublishTrader.Count())
 
+		// 55 quote at 110 is 0.5 exactly, which at a 0.1 step is five whole steps,
+		// so the floor changes nothing and the taker takes half the maker's offer.
 		match := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeMatch, match.Type)
 		assert.Equal(t, "110", match.Price.String())
-		assert.Equal(t, "0.5", match.Size.String())
+		assert.Equal(t, "0.5", match.MatchSize.String())
 		assert.Equal(t, "55", match.Amount.String())
 		assert.Equal(t, int64(3), testOrderBook.askQueue.depthCount())
 	})
 
 	t.Run("QuoteSize mode - no liquidity rejection", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(orderBook, 0, "cmd-quote-no-liq", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
 			OrderID:   "market-quote-no-liq",
 			OrderType: Market,
 			Side:      Buy,
 			Price:     udecimal.Zero,
 			Size:      udecimal.Zero,
 			QuoteSize: udecimal.MustFromInt64(100, 0),
+			StepSize:  udecimal.MustFromInt64(1, 0),
 		})
 
 		assert.Equal(t, 1, publishTrader.Count())
 		log := publishTrader.Get(0)
 		assert.Equal(t, protocol.LogTypeReject, log.Type)
 		assert.Equal(t, protocol.RejectReasonNoLiquidity, log.RejectReason)
-		assert.Equal(t, "100", log.Size.String())
+		assert.Equal(t, "100", log.QuoteRemaining.String(), "the whole quote is offered back unfrozen")
 	})
 
 	t.Run("Size mode - buy with base quantity", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-base-buy", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "market-base-buy",
 			OrderType: Market,
 			Side:      Buy,
@@ -367,19 +385,21 @@ func TestMarketOrder(t *testing.T) {
 		match1 := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeMatch, match1.Type)
 		assert.Equal(t, "110", match1.Price.String())
-		assert.Equal(t, "1", match1.Size.String())
+		assert.Equal(t, "1", match1.MatchSize.String())
 		assert.Equal(t, "110", match1.Amount.String())
 
 		match2 := memoryPublishTrader.Get(7)
 		assert.Equal(t, protocol.LogTypeMatch, match2.Type)
 		assert.Equal(t, "120", match2.Price.String())
-		assert.Equal(t, "1", match2.Size.String())
+		assert.Equal(t, "1", match2.MatchSize.String())
 		assert.Equal(t, "120", match2.Amount.String())
 	})
 
 	t.Run("Size mode - partial fill of maker order", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-base-partial", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "market-base-partial",
 			OrderType: Market,
 			Side:      Buy,
@@ -394,7 +414,7 @@ func TestMarketOrder(t *testing.T) {
 		match := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeMatch, match.Type)
 		assert.Equal(t, "110", match.Price.String())
-		assert.Equal(t, "0.5", match.Size.String())
+		assert.Equal(t, "0.5", match.MatchSize.String())
 		assert.Equal(t, "55", match.Amount.String())
 		assert.Equal(t, int64(3), testOrderBook.askQueue.depthCount())
 	})
@@ -402,6 +422,8 @@ func TestMarketOrder(t *testing.T) {
 	t.Run("Size mode - take all orders", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-base-all", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "market-base-all",
 			OrderType: Market,
 			Side:      Buy,
@@ -421,6 +443,8 @@ func TestPostOnlyOrder(t *testing.T) {
 	t.Run("place a post only order", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-post-only", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "post_only",
 			OrderType: PostOnly,
 			Side:      Buy,
@@ -561,7 +585,7 @@ func TestFOKOrder(t *testing.T) {
 
 	t.Run("multiple orders at same price level", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(orderBook, 201, "cmd-sell-1", 1, newPlaceCmd("sell-1", Limit, Sell, 110, 3))
 		testPlace(orderBook, 202, "cmd-sell-2", 1, newPlaceCmd("sell-2", Limit, Sell, 110, 2))
@@ -582,7 +606,7 @@ func TestFOKOrder(t *testing.T) {
 
 	t.Run("cross multiple price levels", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(orderBook, 201, "cmd-sell-1", 1, newPlaceCmd("sell-1", Limit, Sell, 110, 2))
 		testPlace(orderBook, 202, "cmd-sell-2", 1, newPlaceCmd("sell-2", Limit, Sell, 120, 3))
@@ -598,7 +622,7 @@ func TestFOKOrder(t *testing.T) {
 
 	t.Run("exact size match at price level", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		for i := 1; i <= 3; i++ {
 			testPlace(
@@ -659,8 +683,8 @@ func TestAmendOrder(t *testing.T) {
 		assert.Equal(t, 7, memoryPublishTrader.Count())
 		log := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeAmend, log.Type)
-		assert.Equal(t, "0.5", log.Size.String())
-		assert.Equal(t, "1", log.OldSize.String())
+		assert.Equal(t, "0.5", log.Remaining.String())
+		assert.Equal(t, "1", log.OldRemaining.String())
 
 		// Verify Priority: Add another order at same price, match against them.
 		testPlace(testOrderBook, 401, "cmd-buy-new", 1, newPlaceCmd("buy-new", Limit, Buy, 90, 1))
@@ -675,8 +699,8 @@ func TestAmendOrder(t *testing.T) {
 		assert.Equal(t, 9, memoryPublishTrader.Count())
 		matchLog := memoryPublishTrader.Get(8)
 		assert.Equal(t, protocol.LogTypeMatch, matchLog.Type)
-		assert.Equal(t, "buy-1", matchLog.MakerOrderID) // Priority kept!
-		assert.Equal(t, uint64(101), matchLog.MakerUserID)
+		assert.Equal(t, "buy-1", matchLog.MakerOrder.ID) // Priority kept!
+		assert.Equal(t, uint64(101), matchLog.MakerOrder.UserID)
 		assert.Equal(t, "sell-match", matchLog.OrderID)
 		assert.Equal(t, uint64(402), matchLog.UserID)
 	})
@@ -706,7 +730,7 @@ func TestAmendOrder(t *testing.T) {
 		for i := range memoryPublishTrader.Count() {
 			log := memoryPublishTrader.Get(i)
 			if log.Type == protocol.LogTypeMatch && log.OrderID == "sell-match" {
-				assert.Equal(t, "buy-2-compete", log.MakerOrderID) // Priority lost!
+				assert.Equal(t, "buy-2-compete", log.MakerOrder.ID) // Priority lost!
 				found = true
 				break
 			}
@@ -734,6 +758,7 @@ func TestAmendOrder(t *testing.T) {
 			"cmd-amend-buy-1",
 			1,
 			&protocol.AmendOrderRequest{
+				StepSize: testStepSize,
 				OrderID:  "buy-1",
 				NewPrice: udecimal.MustFromInt64(95, 0),
 				NewSize:  udecimal.MustFromInt64(5, 0),
@@ -749,9 +774,9 @@ func TestAmendOrder(t *testing.T) {
 		log := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeAmend, log.Type)
 		assert.Equal(t, "95", log.Price.String())
-		assert.Equal(t, "5", log.Size.String())
+		assert.Equal(t, "5", log.Remaining.String())
 		assert.Equal(t, "90", log.OldPrice.String())
-		assert.Equal(t, "1", log.OldSize.String())
+		assert.Equal(t, "1", log.OldRemaining.String())
 	})
 
 	t.Run("amend order crosses spread and matches", func(t *testing.T) {
@@ -766,20 +791,20 @@ func TestAmendOrder(t *testing.T) {
 		amendLog := memoryPublishTrader.Get(6)
 		assert.Equal(t, protocol.LogTypeAmend, amendLog.Type)
 		assert.Equal(t, "115", amendLog.Price.String())
-		assert.Equal(t, "2", amendLog.Size.String())
+		assert.Equal(t, "2", amendLog.Remaining.String())
 
 		matchLog := memoryPublishTrader.Get(7)
 		assert.Equal(t, protocol.LogTypeMatch, matchLog.Type)
 		assert.Equal(t, "buy-1", matchLog.OrderID)
-		assert.Equal(t, "sell-1", matchLog.MakerOrderID)
+		assert.Equal(t, "sell-1", matchLog.MakerOrder.ID)
 		assert.Equal(t, "110", matchLog.Price.String())
-		assert.Equal(t, "1", matchLog.Size.String())
+		assert.Equal(t, "1", matchLog.MatchSize.String())
 
 		openLog := memoryPublishTrader.Get(8)
 		assert.Equal(t, protocol.LogTypeOpen, openLog.Type)
 		assert.Equal(t, "buy-1", openLog.OrderID)
 		assert.Equal(t, "115", openLog.Price.String())
-		assert.Equal(t, "1", openLog.Size.String())
+		assert.Equal(t, "1", openLog.Remaining.String())
 
 		depth := testOrderBook.depth(10)
 		assert.Equal(t, "115", depth.Bids[0].Price)
@@ -798,8 +823,10 @@ func TestDepth(t *testing.T) {
 func TestRejectReason(t *testing.T) {
 	t.Run("IOC no liquidity", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(orderBook, 0, "cmd-ioc-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "ioc-1",
 			OrderType: IOC,
 			Side:      Buy,
@@ -869,7 +896,7 @@ func TestRejectReason(t *testing.T) {
 
 	t.Run("Market no liquidity", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(orderBook, 0, "cmd-market-1", 1, newPlaceCmd("market-1", Market, Buy, 0, 100))
 
 		assert.Equal(t, 1, publishTrader.Count())
@@ -882,7 +909,7 @@ func TestRejectReason(t *testing.T) {
 func TestMatchAmount(t *testing.T) {
 	t.Run("exact size match at price level", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		testOrderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		testOrderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(testOrderBook, 204, "cmd-sell-1", 1, newPlaceCmd("sell-1", Limit, Sell, 80, 3))
 		testPlace(testOrderBook, 104, "cmd-buy-fok", 1, newPlaceCmd("buy-fok", FOK, Buy, 80, 3))
 
@@ -893,13 +920,13 @@ func TestMatchAmount(t *testing.T) {
 		matchLog := memoryPublishTrader.Get(1)
 		assert.Equal(t, protocol.LogTypeMatch, matchLog.Type)
 		assert.Equal(t, "80", matchLog.Price.String())
-		assert.Equal(t, "3", matchLog.Size.String())
+		assert.Equal(t, "3", matchLog.MatchSize.String())
 		assert.Equal(t, "240", matchLog.Amount.String())
 	})
 
 	t.Run("multiple orders at same price level", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		testOrderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		testOrderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(testOrderBook, 204, "cmd-sell-1", 1, newPlaceCmd("sell-1", Limit, Sell, 80, 1))
 		testPlace(testOrderBook, 205, "cmd-sell-2", 1, newPlaceCmd("sell-2", Limit, Sell, 80, 1))
 		testPlace(testOrderBook, 104, "cmd-buy-fok", 1, newPlaceCmd("buy-fok", FOK, Buy, 80, 2))
@@ -911,23 +938,25 @@ func TestMatchAmount(t *testing.T) {
 		match1 := memoryPublishTrader.Get(2)
 		assert.Equal(t, protocol.LogTypeMatch, match1.Type)
 		assert.Equal(t, "80", match1.Price.String())
-		assert.Equal(t, "1", match1.Size.String())
+		assert.Equal(t, "1", match1.MatchSize.String())
 		assert.Equal(t, "80", match1.Amount.String())
 
 		match2 := memoryPublishTrader.Get(3)
 		assert.Equal(t, protocol.LogTypeMatch, match2.Type)
 		assert.Equal(t, "80", match2.Price.String())
-		assert.Equal(t, "1", match2.Size.String())
+		assert.Equal(t, "1", match2.MatchSize.String())
 		assert.Equal(t, "80", match2.Amount.String())
 	})
 
 	t.Run("multiple matches across price levels", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		testOrderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		testOrderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 		testPlace(testOrderBook, 201, "cmd-sell-1", 1, newPlaceCmd("sell-1", Limit, Sell, 110, 1))
 		testPlace(testOrderBook, 202, "cmd-sell-2", 1, newPlaceCmd("sell-2", Limit, Sell, 120, 1))
 		testPlace(testOrderBook, 203, "cmd-sell-3", 1, newPlaceCmd("sell-3", Limit, Sell, 130, 1))
 		testPlace(testOrderBook, 300, "cmd-buy-all", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "buy-all",
 			OrderType: Limit,
 			Side:      Buy,
@@ -966,6 +995,8 @@ func TestTradeID(t *testing.T) {
 		}
 
 		testPlace(testOrderBook, 0, "cmd-buy-match", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "buy-match",
 			OrderType: Limit,
 			Side:      Buy,
@@ -982,6 +1013,8 @@ func TestTradeID(t *testing.T) {
 	t.Run("trade ID sequential", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "cmd-buy-all", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "buy-all",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1008,6 +1041,8 @@ func TestTradeID(t *testing.T) {
 	t.Run("reject events have no trade ID", func(t *testing.T) {
 		testOrderBook := createTestOrderBook(t)
 		testPlace(testOrderBook, 0, "fok-reject", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "fok-reject",
 			OrderType: FOK,
 			Side:      Buy,
@@ -1027,9 +1062,11 @@ func TestTradeID(t *testing.T) {
 func TestOrderBookSnapshotRestore(t *testing.T) {
 	t.Run("Snapshot and Restore maintain state", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		book := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 1, "cmd-bid-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "bid-1",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1037,6 +1074,8 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 			Size:      udecimal.MustFromInt64(10, 0),
 		})
 		testPlace(book, 2, "cmd-ask-1", 2, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "ask-1",
 			OrderType: Limit,
 			Side:      Sell,
@@ -1058,8 +1097,8 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 		assert.Positive(t, snap.SeqID)
 
 		// Create a NEW OrderBook and Restore
-		restoredBook := newOrderBook("test-engine", "BTC-USDT", NewMemoryPublishLog())
-		restoredBook.Restore(snap)
+		restoredBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", NewMemoryPublishLog())
+		require.NoError(t, restoredBook.Restore(snap))
 
 		assert.Equal(t, int64(1), restoredBook.bidQueue.orderCount())
 		assert.Equal(t, int64(1), restoredBook.askQueue.orderCount())
@@ -1074,6 +1113,8 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 
 		// Add a matching order to prove continuity
 		testPlace(restoredBook, 0, "cmd-buy-match", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "buy-match",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1091,7 +1132,7 @@ func TestOrderBookSnapshotRestore(t *testing.T) {
 
 func TestOrderValidation(t *testing.T) {
 	publishTrader := NewMemoryPublishLog()
-	orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+	orderBook := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 	t.Run("RejectDuplicateOrderID", func(t *testing.T) {
 		testPlace(orderBook, 1, "cmd-dup-id", 1, newPlaceCmd("dup-id", Limit, Buy, 100, 1))
@@ -1135,6 +1176,7 @@ func TestOrderValidation(t *testing.T) {
 			"cmd-amend-non-existent",
 			1,
 			&protocol.AmendOrderRequest{
+				StepSize: testStepSize,
 				OrderID:  "non-existent",
 				NewPrice: udecimal.MustFromInt64(100, 0),
 				NewSize:  udecimal.MustFromInt64(2, 0),
@@ -1154,6 +1196,8 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("RejectUserIDMismatch", func(t *testing.T) {
 		testPlace(orderBook, 1, "cmd-owner-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "owner-1",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1167,6 +1211,7 @@ func TestOrderValidation(t *testing.T) {
 			OrderID: "owner-1",
 		})
 		testAmend(orderBook, 2, "cmd-amend-owner-1", 1, &protocol.AmendOrderRequest{
+			StepSize: testStepSize,
 			OrderID:  "owner-1",
 			NewPrice: udecimal.MustFromInt64(110, 0),
 			NewSize:  udecimal.MustFromInt64(1, 0),
@@ -1190,9 +1235,11 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("AmendZeroPriceMeansNoChange", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		book := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 9, "cmd-place-1", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "amend-price-test",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1202,6 +1249,7 @@ func TestOrderValidation(t *testing.T) {
 
 		// Amend with NewPrice: 0 should NOT change the price
 		testAmend(book, 9, "cmd-amend-1", 777, &protocol.AmendOrderRequest{
+			StepSize: testStepSize,
 			OrderID:  "amend-price-test",
 			NewPrice: udecimal.Zero,
 			NewSize:  udecimal.MustFromInt64(3, 0),
@@ -1222,9 +1270,11 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("AmendZeroSizeMeansNoChange", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		book := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 9, "cmd-amend-zero-size", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "amend-zero-size",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1234,6 +1284,7 @@ func TestOrderValidation(t *testing.T) {
 
 		// Amend with NewSize: 0, which means no change
 		testAmend(book, 9, "cmd-amend-size-zero", 778, &protocol.AmendOrderRequest{
+			StepSize: testStepSize,
 			OrderID:  "amend-zero-size",
 			NewPrice: udecimal.MustFromInt64(105, 0),
 			NewSize:  udecimal.Zero,
@@ -1256,7 +1307,7 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("RejectInvalidPlacePayloadUsesCommandTimestamp", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		book := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		book.processCommand(&InputEvent{
 			Request: &protocol.BaseCommand{
@@ -1277,9 +1328,11 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("RejectPlaceWithoutTimestamp", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		book := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 55, "cmd-missing-ts", 0, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "missing-place-timestamp",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1298,9 +1351,11 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("RejectCancelWithoutTimestamp", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		book := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 56, "cmd-cancel-ts", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "cancel-without-timestamp",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1326,9 +1381,11 @@ func TestOrderValidation(t *testing.T) {
 
 	t.Run("RejectAmendWithoutTimestamp", func(t *testing.T) {
 		publishTrader := NewMemoryPublishLog()
-		book := newOrderBook("test-engine", "BTC-USDT", publishTrader)
+		book := newOrderBookWithPublisher("test-engine", "BTC-USDT", publishTrader)
 
 		testPlace(book, 57, "cmd-amend-ts", 1, &protocol.PlaceOrderRequest{
+			STPMode:   protocol.STPModeNone,
+			StepSize:  testStepSize,
 			OrderID:   "amend-without-timestamp",
 			OrderType: Limit,
 			Side:      Buy,
@@ -1337,6 +1394,7 @@ func TestOrderValidation(t *testing.T) {
 		})
 
 		testAmend(book, 57, "cmd-amend-ts-2", 0, &protocol.AmendOrderRequest{
+			StepSize: testStepSize,
 			OrderID:  "amend-without-timestamp",
 			NewPrice: udecimal.MustFromInt64(100, 0),
 			NewSize:  udecimal.MustFromInt64(1, 0),
@@ -1353,97 +1411,5 @@ func TestOrderValidation(t *testing.T) {
 			}
 		}
 		assert.True(t, found)
-	})
-}
-
-func TestOrderBook_LotSize(t *testing.T) {
-	t.Run("default LotSize is 1e-8", func(t *testing.T) {
-		publishTrader := NewMemoryPublishLog()
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader)
-		assert.Equal(t, orderBook.lotSize, DefaultLotSize)
-	})
-
-	t.Run("custom LotSize via option", func(t *testing.T) {
-		publishTrader := NewMemoryPublishLog()
-		customLotSize := udecimal.MustParse("0.0001")
-		orderBook := newOrderBook(
-			"test-engine",
-			"BTC-USDT",
-			publishTrader,
-			WithLotSize(customLotSize),
-		)
-		assert.Equal(t, orderBook.lotSize, customLotSize)
-	})
-
-	t.Run("Market order quote mode - reject when matchSize below LotSize", func(t *testing.T) {
-		publishTrader := NewMemoryPublishLog()
-		lotSize := udecimal.MustParse("0.001")
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader, WithLotSize(lotSize))
-
-		testPlace(orderBook, 1, "cmd-sell-1", 1, &protocol.PlaceOrderRequest{
-			OrderID:   "sell-1",
-			OrderType: Limit,
-			Side:      Sell,
-			Price:     udecimal.MustFromInt64(50000, 0),
-			Size:      udecimal.MustParse("0.1"),
-		})
-		assert.Equal(t, int64(1), orderBook.askQueue.orderCount())
-
-		testPlace(orderBook, 0, "cmd-market-buy", 2, &protocol.PlaceOrderRequest{
-			OrderID:   orderIDMarketBuy,
-			OrderType: Market,
-			Side:      Buy,
-			Price:     udecimal.MustFromInt64(100, 0),
-			Size:      udecimal.Zero,
-			QuoteSize: udecimal.MustParse("0.04"),
-		})
-
-		logs := publishTrader.Logs()
-		found := false
-		for _, log := range logs {
-			if log.Type == protocol.LogTypeReject && log.OrderID == orderIDMarketBuy {
-				assert.Equal(t, "0.04", log.Size.String())
-				found = true
-			}
-		}
-		assert.True(t, found)
-		assert.Equal(t, int64(1), orderBook.askQueue.orderCount())
-	})
-
-	t.Run("Market order quote mode - partial fill then reject remaining", func(t *testing.T) {
-		publishTrader := NewMemoryPublishLog()
-		lotSize := udecimal.MustParse("0.001")
-		orderBook := newOrderBook("test-engine", "BTC-USDT", publishTrader, WithLotSize(lotSize))
-
-		testPlace(orderBook, 0, "cmd-sell-1", 1, &protocol.PlaceOrderRequest{
-			OrderID:   "sell-1",
-			OrderType: Limit,
-			Side:      Sell,
-			Size:      udecimal.MustParse("0.005"),
-			Price:     udecimal.MustFromInt64(1000, 0),
-		})
-		assert.Equal(t, int64(1), orderBook.askQueue.orderCount())
-
-		testPlace(orderBook, 0, "cmd-market-buy", 2, &protocol.PlaceOrderRequest{
-			OrderID:   orderIDMarketBuy,
-			OrderType: Market,
-			Side:      Buy,
-			Price:     udecimal.MustFromInt64(100, 0),
-			Size:      udecimal.Zero,
-			QuoteSize: udecimal.MustParse("5.5"),
-		})
-
-		logs := publishTrader.Logs()
-		matchFound := false
-		rejectFound := false
-		for _, log := range logs {
-			if log.Type == protocol.LogTypeMatch && log.OrderID == orderIDMarketBuy {
-				matchFound = true
-			}
-			if log.Type == protocol.LogTypeReject && log.OrderID == orderIDMarketBuy {
-				rejectFound = true
-			}
-		}
-		assert.True(t, matchFound && rejectFound)
 	})
 }

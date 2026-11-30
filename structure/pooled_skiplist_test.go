@@ -382,3 +382,44 @@ func FuzzPooledSkiplist(f *testing.F) {
 		}
 	})
 }
+
+// TestPooledSkiplist_ValuesFollowTheirPrice: a level's value is stored with its
+// price, so the first level and an iterator hand back the value without a second
+// lookup. A deleted node forgets its value, and a price inserted again carries
+// only the new one.
+func TestPooledSkiplist_ValuesFollowTheirPrice(t *testing.T) {
+	t.Parallel()
+
+	sl := NewPooledSkiplist(4, 7)
+	a, b := new(int), new(int)
+	require.True(t, sl.MustInsertValue(udecimal.MustParse("101"), b))
+	require.True(t, sl.MustInsertValue(udecimal.MustParse("100"), a))
+
+	price, v, ok := sl.MinValue()
+	require.True(t, ok)
+	assert.True(t, price.Equal(udecimal.MustParse("100")))
+	assert.Same(t, a, v)
+
+	it := sl.Iterator()
+	require.True(t, it.Valid())
+	assert.Same(t, a, it.Value())
+	it.Next()
+	require.True(t, it.Valid())
+	assert.Same(t, b, it.Value())
+
+	require.True(t, sl.Delete(udecimal.MustParse("100")))
+	c := new(int)
+	require.True(t, sl.MustInsertValue(udecimal.MustParse("99"), c))
+	_, v, ok = sl.MinValue()
+	require.True(t, ok)
+	assert.Same(t, c, v, "the reused node holds the new level's value, not the deleted one's")
+
+	require.True(t, sl.Delete(udecimal.MustParse("99")))
+	require.True(t, sl.Delete(udecimal.MustParse("101")))
+	_, v, ok = sl.MinValue()
+	assert.False(t, ok)
+	assert.Nil(t, v)
+	for i := range sl.nodes {
+		assert.Nil(t, sl.nodes[i].Value, "a freed node keeps no value alive")
+	}
+}

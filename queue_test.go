@@ -5,34 +5,33 @@ import (
 
 	"github.com/quagmt/udecimal"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// queueTestOrder builds an order the way entry does: with its canonical price key.
+func queueTestOrder(t *testing.T, id string, price, size int64) *Order {
+	t.Helper()
+	order := &Order{
+		ID:    id,
+		Price: udecimal.MustFromInt64(price, 0),
+		Size:  udecimal.MustFromInt64(size, 0),
+	}
+	key, ok := priceKeyOf(order.Price)
+	require.True(t, ok)
+	order.key, order.keySet = key, true
+	return order
+}
 
 func TestBuyerQueue(t *testing.T) {
 	q := newBuyerQueue()
 
-	q.insertOrder(&Order{
-		ID:    "101",
-		Price: udecimal.MustFromInt64(10, 0),
-		Size:  udecimal.MustFromInt64(10, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "101", 10, 10))
 
-	q.insertOrder(&Order{
-		ID:    "201",
-		Price: udecimal.MustFromInt64(20, 0),
-		Size:  udecimal.MustFromInt64(10, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "201", 20, 10))
 
-	q.insertOrder(&Order{
-		ID:    "301",
-		Price: udecimal.MustFromInt64(30, 0),
-		Size:  udecimal.MustFromInt64(10, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "301", 30, 10))
 
-	q.insertOrder(&Order{
-		ID:    "202",
-		Price: udecimal.MustFromInt64(20, 0),
-		Size:  udecimal.MustFromInt64(100, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "202", 20, 100))
 
 	assert.Equal(t, int64(4), q.orderCount())
 
@@ -72,29 +71,13 @@ func TestBuyerQueue(t *testing.T) {
 func TestSellerQueue(t *testing.T) {
 	q := newSellerQueue()
 
-	q.insertOrder(&Order{
-		ID:    "101",
-		Price: udecimal.MustFromInt64(10, 0),
-		Size:  udecimal.MustFromInt64(10, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "101", 10, 10))
 
-	q.insertOrder(&Order{
-		ID:    "201",
-		Price: udecimal.MustFromInt64(20, 0),
-		Size:  udecimal.MustFromInt64(10, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "201", 20, 10))
 
-	q.insertOrder(&Order{
-		ID:    "301",
-		Price: udecimal.MustFromInt64(30, 0),
-		Size:  udecimal.MustFromInt64(10, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "301", 30, 10))
 
-	q.insertOrder(&Order{
-		ID:    "202",
-		Price: udecimal.MustFromInt64(20, 0),
-		Size:  udecimal.MustFromInt64(100, 0),
-	})
+	q.insertOrder(queueTestOrder(t, "202", 20, 100))
 
 	assert.Equal(t, int64(4), q.orderCount())
 	depths := q.depth(25)

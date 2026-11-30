@@ -1,7 +1,7 @@
 package match
 
 import (
-	"time"
+	"sync"
 
 	"github.com/quagmt/udecimal"
 
@@ -15,49 +15,96 @@ type UpdateEvent struct {
 	Size  string `json:"size"`
 }
 
+// priceUnit is the set of orders resting at one price, in time priority.
 type priceUnit struct {
+	// totalSize is the visible size of the level: what depth reports and what a
+	// taker sees before any iceberg reloads.
 	totalSize udecimal.Decimal
-	head      *Order
-	tail      *Order
-	count     int64
+	// hiddenSize is the iceberg size behind the visible part. It is not depth, but
+	// it is size a taker can reach, since a replenish brings it forward.
+	hiddenSize udecimal.Decimal
+	head       *Order
+	tail       *Order
+	count      int64
+}
+
+// priceUnitPool recycles the price units of levels that empty. A recycled unit is
+// reset in acquirePriceUnit, so nothing of the level it held survives.
+var priceUnitPool = sync.Pool{
+	New: func() any {
+		return &priceUnit{}
+	},
+}
+
+// acquirePriceUnit returns an empty price unit holding order as its only order.
+func acquirePriceUnit(order *Order) *priceUnit {
+	unit, ok := priceUnitPool.Get().(*priceUnit)
+	if !ok {
+		unit = &priceUnit{}
+	}
+	*unit = priceUnit{
+		totalSize:  order.Size,
+		hiddenSize: order.HiddenSize,
+		head:       order,
+		tail:       order,
+		count:      1,
+	}
+	return unit
+}
+
+// releasePriceUnit returns a unit whose level has emptied to the pool.
+func releasePriceUnit(unit *priceUnit) {
+	*unit = priceUnit{}
+	priceUnitPool.Put(unit)
 }
 
 type queue struct {
 	side          Side
 	totalOrders   int64
 	depths        int64
-	orderedPrices *structure.PooledSkiplist       // Ordered price levels
-	priceList     map[udecimal.Decimal]*priceUnit // Quick lookup by price
+	orderedPrices *structure.PooledSkiplist // Ordered price levels; each node's value is the level's *priceUnit
+	priceList     map[priceKey]*priceUnit   // Quick lookup by canonical price; see priceKeyOf
 	orders        map[string]*Order
 }
 
-const defaultPriceCapacity = 3000
+const (
+	defaultPriceCapacity = 3000
+	defaultSkiplistSeed  = int64(1)
+)
 
 // newBuyerQueue creates a new queue for buy orders (bids).
 // The orders are sorted by price in descending order (highest price first).
-func newBuyerQueue() *queue {
+func newBuyerQueue(seeds ...int64) *queue {
+	seed := defaultSkiplistSeed
+	if len(seeds) > 0 && seeds[0] != 0 {
+		seed = seeds[0]
+	}
 	return &queue{
 		side: Buy,
 		orderedPrices: structure.NewPooledSkiplistWithOptions(
 			defaultPriceCapacity,
-			time.Now().UnixNano(),
+			seed,
 			structure.SkiplistOptions{Descending: true}, // Highest first
 		),
-		priceList: make(map[udecimal.Decimal]*priceUnit),
+		priceList: make(map[priceKey]*priceUnit),
 		orders:    make(map[string]*Order),
 	}
 }
 
 // newSellerQueue creates a new queue for sell orders (asks).
 // The orders are sorted by price in ascending order (lowest price first).
-func newSellerQueue() *queue {
+func newSellerQueue(seeds ...int64) *queue {
+	seed := defaultSkiplistSeed
+	if len(seeds) > 0 && seeds[0] != 0 {
+		seed = seeds[0]
+	}
 	return &queue{
 		side: Sell,
 		orderedPrices: structure.NewPooledSkiplist(
 			defaultPriceCapacity,
-			time.Now().UnixNano(),
+			seed,
 		), // Default: Lowest first
-		priceList: make(map[udecimal.Decimal]*priceUnit),
+		priceList: make(map[priceKey]*priceUnit),
 		orders:    make(map[string]*Order),
 	}
 }
@@ -79,7 +126,14 @@ func (q *queue) pushFront(order *Order) {
 
 //nolint:revive // flag-parameter: internal method used by insertOrder and pushFront
 func (q *queue) doInsert(order *Order, isFront bool) {
-	unit, ok := q.priceList[order.Price]
+	if !order.keySet {
+		// Every entry (PlaceOrder, AmendOrder, Restore) computes the key once, before
+		// the order reaches the queue. Reaching here without one would key the order
+		// under the zero price, so stop instead of corrupting the level map.
+		panic("matching-engine: order reached the queue without a price key")
+	}
+	key := order.key
+	unit, ok := q.priceList[key]
 	if ok {
 		if isFront {
 			// Push Front
@@ -106,39 +160,36 @@ func (q *queue) doInsert(order *Order, isFront bool) {
 		}
 
 		unit.totalSize = unit.totalSize.Add(order.Size)
+		if !order.HiddenSize.IsZero() {
+			unit.hiddenSize = unit.hiddenSize.Add(order.HiddenSize)
+		}
 		unit.count++
 		q.orders[order.ID] = order
 		q.totalOrders++
 	} else {
-		unit := &priceUnit{
-			head:      order,
-			tail:      order,
-			totalSize: order.Size,
-			count:     1,
-		}
+		unit := acquirePriceUnit(order)
 		order.next = nil
 		order.prev = nil
 
 		q.orders[order.ID] = order
-		q.priceList[order.Price] = unit
-		q.orderedPrices.MustInsert(order.Price)
+		q.priceList[key] = unit
+		q.orderedPrices.MustInsertValue(order.Price, unit)
 
 		q.totalOrders++
 		q.depths++
 	}
 }
 
-// removeOrder removes an order from the queue by price and ID.
-// It also cleans up the price unit if it becomes empty.
-func (q *queue) removeOrder(price udecimal.Decimal, id string) {
-	unit, ok := q.priceList[price]
+// removeOrder removes an order from its queue. It reads the order's key and ID,
+// so the caller must still hold the order as the book does. It also cleans up the
+// price unit if it becomes empty.
+func (q *queue) removeOrder(order *Order) {
+	unit, ok := q.priceList[order.key]
 	if !ok {
-		return
-	}
-
-	order, ok := q.orders[id]
-	if !ok {
-		return
+		// The book removes only orders it holds, and every held order rests on the
+		// level of its key. A miss means the level map and the orders disagree;
+		// going on would leave the order counted, so stop.
+		panic("matching-engine: order " + order.ID + " has no price level")
 	}
 
 	// Remove from linked list
@@ -159,46 +210,78 @@ func (q *queue) removeOrder(price udecimal.Decimal, id string) {
 	order.prev = nil
 
 	unit.totalSize = unit.totalSize.Sub(order.Size)
+	// Hidden size moves only for orders that have some. The usual order has none,
+	// so the common path skips a decimal subtraction that would subtract zero.
+	if !order.HiddenSize.IsZero() {
+		unit.hiddenSize = unit.hiddenSize.Sub(order.HiddenSize)
+	}
 	unit.count--
-	delete(q.orders, id)
+	delete(q.orders, order.ID)
 	q.totalOrders--
 
 	if unit.count == 0 {
-		q.orderedPrices.Delete(price)
-		delete(q.priceList, price)
+		q.orderedPrices.Delete(order.Price)
+		delete(q.priceList, order.key)
+		releasePriceUnit(unit)
 		q.depths--
 	}
 }
 
-// updateOrderSize updates the size of an order in-place.
-// This is used when the size is decreased, preserving the order's priority.
-// The caller should NOT update order.Size before calling this, or this method will not update unit.totalSize correctly.
-func (q *queue) updateOrderSize(id string, newSize udecimal.Decimal) {
+// resizeOrder sets the visible and hidden size of an order in place, keeping its
+// place in the queue, and moves the level totals by the same amount. This is used
+// when an amend shrinks an order without moving it. The caller must not have
+// changed order.Size or order.HiddenSize before calling this.
+func (q *queue) resizeOrder(id string, newSize, newHidden udecimal.Decimal) {
 	order, ok := q.orders[id]
 	if !ok {
 		return
 	}
 
-	unit, ok := q.priceList[order.Price]
+	unit, ok := q.priceList[order.key]
 	if ok {
-		diff := order.Size.Sub(newSize)
-		unit.totalSize = unit.totalSize.Sub(diff)
-		order.Size = newSize
+		unit.totalSize = unit.totalSize.Sub(order.Size).Add(newSize)
+		unit.hiddenSize = unit.hiddenSize.Sub(order.HiddenSize).Add(newHidden)
 	}
+	order.Size = newSize
+	order.HiddenSize = newHidden
+}
+
+// levelSize returns the visible size at price, zero when no order rests there.
+func (q *queue) levelSize(price udecimal.Decimal) udecimal.Decimal {
+	key, ok := priceKeyOf(price)
+	if !ok {
+		return udecimal.Zero
+	}
+	unit, ok := q.priceList[key]
+	if !ok {
+		return udecimal.Zero
+	}
+	return unit.totalSize
+}
+
+// bestPrice returns the price at the front of the queue, false when it is empty.
+func (q *queue) bestPrice() (udecimal.Decimal, bool) {
+	return q.orderedPrices.Min()
 }
 
 // peekHeadOrder returns the order at the front of the queue (best price) without removing it.
 func (q *queue) peekHeadOrder() *Order {
-	bestPrice, ok := q.orderedPrices.Min()
+	_, value, ok := q.orderedPrices.MinValue()
 	if !ok {
 		return nil
 	}
+	return levelUnit(value).head
+}
 
-	unit, ok := q.priceList[bestPrice]
-	if !ok {
-		return nil
+// levelUnit is the price unit the ordered index keeps for a level. Every level is
+// inserted with its unit (doInsert), so any other value means the index and the
+// level map disagree; stop rather than read the book as empty or short.
+func levelUnit(value any) *priceUnit {
+	unit, ok := value.(*priceUnit)
+	if !ok || unit == nil {
+		panic("matching-engine: price level without its unit in the ordered index")
 	}
-	return unit.head
+	return unit
 }
 
 // popHeadOrder removes and returns the order at the front of the queue.
@@ -206,7 +289,7 @@ func (q *queue) popHeadOrder() *Order {
 	ord := q.peekHeadOrder()
 
 	if ord != nil {
-		q.removeOrder(ord.Price, ord.ID)
+		q.removeOrder(ord)
 	}
 
 	return ord
@@ -229,12 +312,7 @@ func (q *queue) toSnapshot() []*Order {
 	// Iterate over all price levels
 	iter := q.orderedPrices.Iterator()
 	for iter.Valid() {
-		price := iter.Price()
-		unit, ok := q.priceList[price]
-		if !ok {
-			iter.Next()
-			continue
-		}
+		unit := levelUnit(iter.Value())
 
 		// Iterate over all orders at this price level
 		order := unit.head
@@ -249,6 +327,14 @@ func (q *queue) toSnapshot() []*Order {
 				Timestamp:    order.Timestamp,
 				VisibleLimit: order.VisibleLimit,
 				HiddenSize:   order.HiddenSize,
+				OmsShard:     order.OmsShard,
+				MakerFeeRate: order.MakerFeeRate,
+				TakerFeeRate: order.TakerFeeRate,
+				BaseAsset:    order.BaseAsset,
+				QuoteAsset:   order.QuoteAsset,
+				FilledSize:   order.FilledSize,
+				STPGroup:     order.STPGroup,
+				STPMode:      order.STPMode,
 			}
 			snapshots = append(snapshots, o)
 			order = order.next
@@ -282,17 +368,12 @@ func (q *queue) depth(limit uint32) []*protocol.DepthItem {
 // priceIterator returns an iterator over price levels.
 // Used for FOK order validation.
 func (q *queue) priceIterator() *queuePriceIterator {
-	iter := q.orderedPrices.Iterator()
-	return &queuePriceIterator{
-		skipIter:  iter,
-		priceList: q.priceList,
-	}
+	return &queuePriceIterator{skipIter: q.orderedPrices.Iterator()}
 }
 
 // queuePriceIterator iterates over price levels in the queue.
 type queuePriceIterator struct {
-	skipIter  *structure.SkiplistIterator
-	priceList map[udecimal.Decimal]*priceUnit
+	skipIter *structure.SkiplistIterator
 }
 
 // Valid returns true if the iterator points to a valid price level.
@@ -310,6 +391,5 @@ func (it *queuePriceIterator) PriceUnit() (udecimal.Decimal, *priceUnit) {
 	if !it.skipIter.Valid() {
 		return udecimal.Zero, nil
 	}
-	price := it.skipIter.Price()
-	return price, it.priceList[price]
+	return it.skipIter.Price(), levelUnit(it.skipIter.Value())
 }

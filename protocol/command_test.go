@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -18,24 +20,37 @@ var happyPathRequests = []struct {
 		name: "PlaceOrderRequest",
 		req: &PlaceOrderRequest{
 			BaseCommand: BaseCommand{
-				SeqID:     123,
 				CommandID: "cmd-place",
 				UserID:    789,
 				MarketID:  "BTC-USDT",
 				Timestamp: 1678901234,
 			},
-			OrderID:   "order-1",
-			Side:      SideBuy,
-			OrderType: OrderTypeLimit,
-			Price:     udecimal.MustFromInt64(100, 0),
-			Size:      udecimal.MustFromInt64(1, 0),
+			OrderID:     "order-1",
+			Side:        SideBuy,
+			OrderType:   OrderTypeLimit,
+			Price:       udecimal.MustFromInt64(100, 0),
+			Size:        udecimal.MustFromInt64(1, 0),
+			VisibleSize: udecimal.MustParse("0.5"),
+			QuoteSize:   udecimal.MustParse("50"),
+			// Every field is deliberately non-zero: a field the wire drops
+			// round-trips as zero, and a zero fixture cannot tell the
+			// difference. StepSize was dropped this way until this test
+			// carried a non-zero one.
+			StepSize: udecimal.MustParse("0.0001"),
+			// The routing travels too: a field the codec drops would round-trip as zero, as StepSize once did.
+			OmsShard:     7,
+			MakerFeeRate: udecimal.MustParse("0.0005"),
+			TakerFeeRate: udecimal.MustParse("0.0012"),
+			BaseAsset:    "BTC",
+			QuoteAsset:   "USDT",
+			STPMode:      STPModeCancelBoth,
+			STPGroup:     2000010001,
 		},
 	},
 	{
 		name: "CancelOrderRequest",
 		req: &CancelOrderRequest{
 			BaseCommand: BaseCommand{
-				SeqID:     124,
 				CommandID: "cmd-cancel",
 				UserID:    789,
 				MarketID:  "BTC-USDT",
@@ -48,7 +63,6 @@ var happyPathRequests = []struct {
 		name: "AmendOrderRequest",
 		req: &AmendOrderRequest{
 			BaseCommand: BaseCommand{
-				SeqID:     125,
 				CommandID: "cmd-amend",
 				UserID:    789,
 				MarketID:  "BTC-USDT",
@@ -60,61 +74,9 @@ var happyPathRequests = []struct {
 		},
 	},
 	{
-		name: "CreateMarketRequest",
-		req: &CreateMarketRequest{
-			BaseCommand: BaseCommand{
-				SeqID:     126,
-				CommandID: "cmd-create",
-				UserID:    1,
-				MarketID:  "ETH-USDT",
-				Timestamp: 1678901237,
-			},
-			MinLotSize: udecimal.MustFromInt64(1, 2),
-		},
-	},
-	{
-		name: "SuspendMarketRequest",
-		req: &SuspendMarketRequest{
-			BaseCommand: BaseCommand{
-				SeqID:     127,
-				CommandID: "cmd-suspend",
-				UserID:    1,
-				MarketID:  "ETH-USDT",
-				Timestamp: 1678901238,
-			},
-			Reason: "maintenance",
-		},
-	},
-	{
-		name: "ResumeMarketRequest",
-		req: &ResumeMarketRequest{
-			BaseCommand: BaseCommand{
-				SeqID:     128,
-				CommandID: "cmd-resume",
-				UserID:    1,
-				MarketID:  "ETH-USDT",
-				Timestamp: 1678901239,
-			},
-		},
-	},
-	{
-		name: "UpdateConfigRequest",
-		req: &UpdateConfigRequest{
-			BaseCommand: BaseCommand{
-				SeqID:     129,
-				CommandID: "cmd-update",
-				UserID:    1,
-				MarketID:  "ETH-USDT",
-				Timestamp: 1678901240,
-			},
-			MinLotSize: udecimal.MustFromInt64(1, 3),
-		},
-	},
-	{
 		name: "UserEventRequest",
 		req: &UserEventRequest{
 			BaseCommand: BaseCommand{
-				SeqID:     130,
 				CommandID: "cmd-user-event",
 				UserID:    99,
 				MarketID:  "ETH-USDT",
@@ -178,40 +140,6 @@ func TestMarshalRequest_DerivedWireType(t *testing.T) {
 			},
 		},
 		{
-			name: "CreateMarketRequest",
-			req: &CreateMarketRequest{
-				BaseCommand: BaseCommand{
-					CommandID: "cmd-3",
-					UserID:    1,
-					MarketID:  "ETH-USDT",
-					Timestamp: 1,
-				},
-			},
-		},
-		{
-			name: "SuspendMarketRequest",
-			req: &SuspendMarketRequest{
-				BaseCommand: BaseCommand{
-					CommandID: "cmd-4",
-					UserID:    1,
-					MarketID:  "ETH-USDT",
-					Timestamp: 1,
-				},
-				Reason: "maintenance",
-			},
-		},
-		{
-			name: "ResumeMarketRequest",
-			req: &ResumeMarketRequest{
-				BaseCommand: BaseCommand{
-					CommandID: "cmd-5",
-					UserID:    1,
-					MarketID:  "ETH-USDT",
-					Timestamp: 1,
-				},
-			},
-		},
-		{
 			name: "UserEventRequest",
 			req: &UserEventRequest{
 				BaseCommand: BaseCommand{
@@ -239,14 +167,10 @@ func TestMarshalRequest_DerivedWireType(t *testing.T) {
 				require.IsType(t, &PlaceOrderRequest{}, decoded)
 			case *CancelOrderRequest:
 				require.IsType(t, &CancelOrderRequest{}, decoded)
-			case *CreateMarketRequest:
-				require.IsType(t, &CreateMarketRequest{}, decoded)
-			case *SuspendMarketRequest:
-				require.IsType(t, &SuspendMarketRequest{}, decoded)
-			case *ResumeMarketRequest:
-				require.IsType(t, &ResumeMarketRequest{}, decoded)
 			case *UserEventRequest:
 				require.IsType(t, &UserEventRequest{}, decoded)
+			default:
+				t.Fatalf("unexpected request type: %T", tt.req)
 			}
 		})
 	}
@@ -361,19 +285,6 @@ func TestMarshalRequest_InvalidInputs(t *testing.T) {
 			wantErr: errStringTooLong,
 		},
 		{
-			name: "SuspendMarketRequest oversized Reason",
-			req: &SuspendMarketRequest{
-				BaseCommand: BaseCommand{
-					CommandID: "cmd-1",
-					UserID:    1,
-					MarketID:  "BTC-USDT",
-					Timestamp: 1,
-				},
-				Reason: oversized,
-			},
-			wantErr: errStringTooLong,
-		},
-		{
 			name: "UserEventRequest oversized EventType",
 			req: &UserEventRequest{
 				BaseCommand: BaseCommand{
@@ -433,7 +344,7 @@ func TestUnmarshalRequest_TruncatedPayloads(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test every prefix truncation in the header region (first 32 bytes covers
-	// version + userID + type + seqID + timestamp, plus partial strings).
+	// version + userID + type + timestamp, plus partial strings).
 	for i := range len(full) - 1 {
 		truncated := full[:i]
 		_, err := UnmarshalRequest(truncated)
@@ -445,15 +356,16 @@ func TestUnmarshalRequest_TruncatedPayloads(t *testing.T) {
 // TestUnmarshalRequest_UnknownCommandType verifies that UnmarshalRequest returns
 // errUnknownRequest when the wire command type is not recognized.
 func TestUnmarshalRequest_UnknownCommandType(t *testing.T) {
-	// Build a valid ResumeMarket frame (smallest payload), then overwrite the
+	// Build a valid CancelOrder frame (smallest payload), then overwrite the
 	// command-type byte with an unrecognized value.
-	validReq := &ResumeMarketRequest{
+	validReq := &CancelOrderRequest{
 		BaseCommand: BaseCommand{
 			CommandID: "cmd-unk",
 			UserID:    1,
 			MarketID:  "X",
 			Timestamp: 1,
 		},
+		OrderID: "o",
 	}
 
 	data, err := MarshalRequest(validReq)
@@ -470,23 +382,122 @@ func TestUnmarshalRequest_UnknownCommandType(t *testing.T) {
 // TestUnmarshalRequest_InvalidTimestamp verifies that UnmarshalRequest rejects
 // timestamps that would overflow int64 (bit 63 set in the uint64 wire value).
 func TestUnmarshalRequest_InvalidTimestamp(t *testing.T) {
-	validReq := &ResumeMarketRequest{
+	validReq := &CancelOrderRequest{
 		BaseCommand: BaseCommand{
 			CommandID: "cmd-ts",
 			UserID:    1,
 			MarketID:  "X",
 			Timestamp: 1,
 		},
+		OrderID: "o",
 	}
 
 	data, err := MarshalRequest(validReq)
 	require.NoError(t, err)
 
-	// Timestamp bytes are at offset 18 (1 version + 8 userID + 1 type + 8 seqID).
-	const timestampOffset = 18
+	// Timestamp bytes are at offset 10 (1 version + 8 userID + 1 type).
+	const timestampOffset = 10
 	// Set the most-significant bit to make the value exceed maxInt64Value.
 	data[timestampOffset] = 0x80
 
 	_, err = UnmarshalRequest(data)
 	require.ErrorIs(t, err, errInvalidRequest)
+}
+
+// TestPlaceOrderRequest_MarketProtectionPriceRoundTrip pins that a market order's
+// protection price survives both encodings. The binary check is made on the raw
+// bytes: the price must appear as its length-prefixed string, so a dropped or
+// reordered field fails here instead of decoding to a plausible zero.
+func TestPlaceOrderRequest_MarketProtectionPriceRoundTrip(t *testing.T) {
+	req := &PlaceOrderRequest{
+		BaseCommand: BaseCommand{
+			CommandID: "cmd-market-protected",
+			UserID:    789,
+			MarketID:  "BTC-USDT",
+			Timestamp: 1678901234,
+		},
+		OrderID:   "order-market",
+		Side:      SideBuy,
+		OrderType: OrderTypeMarket,
+		Price:     udecimal.MustFromInt64(100, 0),
+		QuoteSize: udecimal.MustParse("1000"),
+		StepSize:  udecimal.MustParse("0.01"),
+	}
+
+	t.Run("binary", func(t *testing.T) {
+		data, err := MarshalRequest(req)
+		require.NoError(t, err)
+
+		wantPrice := append([]byte{0, 3}, []byte("100")...)
+		require.True(t, bytes.Contains(data, wantPrice),
+			"the protection price must be on the wire as a length-prefixed string: % x", data)
+
+		decoded, err := UnmarshalRequest(data)
+		require.NoError(t, err)
+		got, ok := decoded.(*PlaceOrderRequest)
+		require.True(t, ok)
+		require.Equal(t, "100", got.Price.String())
+		require.Equal(t, req, got)
+	})
+
+	t.Run("json", func(t *testing.T) {
+		// BaseCommand carries no json tags, which is the existing wire shape for every
+		// request; this test only asserts on the Price field.
+		data, err := json.Marshal(req) //nolint:musttag // see above
+		require.NoError(t, err)
+
+		var raw map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(data, &raw))
+		require.Equal(t, "100", strings.Trim(string(raw["price"]), `"`), "the price field must be on the wire")
+
+		var decoded PlaceOrderRequest
+		require.NoError(t, json.Unmarshal(data, &decoded)) //nolint:musttag // see above
+		require.Equal(t, "100", decoded.Price.String())
+	})
+}
+
+// TestAmendOrderStepSizeRoundTrip pins the binary encoding of the amend step: the
+// StepSize that goes in comes back out, zero included.
+func TestAmendOrderStepSizeRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for _, step := range []string{"0", "0.0001", "1"} {
+		in := &AmendOrderRequest{
+			BaseCommand: BaseCommand{CommandID: "cmd-amend", UserID: 3, MarketID: "BTC-USDT", Timestamp: 99},
+			OrderID:     "order-9",
+			NewPrice:    udecimal.MustParse("101.5"),
+			NewSize:     udecimal.MustParse("2.5"),
+			StepSize:    udecimal.MustParse(step),
+		}
+		raw, err := MarshalRequest(in)
+		require.NoError(t, err)
+		out, err := UnmarshalRequest(raw)
+		require.NoError(t, err)
+		got, ok := out.(*AmendOrderRequest)
+		require.True(t, ok)
+		require.Equal(t, in.OrderID, got.OrderID)
+		require.Equal(t, in.NewPrice.String(), got.NewPrice.String())
+		require.Equal(t, in.NewSize.String(), got.NewSize.String())
+		require.Equal(t, in.StepSize.String(), got.StepSize.String(), "step %s", step)
+	}
+}
+
+// TestPlaceOrderRequest_STPFieldsSitAfterOmsShard pins the wire position of the STP fields: eight bytes of group and one
+// of mode, straight after the four bytes of the OMS shard. A round trip alone would pass with the two fields swapped
+// on both sides.
+func TestPlaceOrderRequest_STPFieldsSitAfterOmsShard(t *testing.T) {
+	t.Parallel()
+
+	data, err := MarshalRequest(&PlaceOrderRequest{
+		BaseCommand: BaseCommand{CommandID: "c", MarketID: "m", Timestamp: 1},
+		OrderID:     "o",
+		Side:        SideBuy,
+		OrderType:   OrderTypeLimit,
+		OmsShard:    0x01020304,
+		STPMode:     STPModeCancelTaker,
+		STPGroup:    0x1112131415161718,
+	})
+	require.NoError(t, err)
+	want := []byte{1, 2, 3, 4, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, uint8(STPModeCancelTaker)}
+	require.Equal(t, 1, bytes.Count(data, want), "omsShard, stpGroup and stpMode are adjacent on the wire")
 }

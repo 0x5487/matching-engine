@@ -5,14 +5,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/quagmt/udecimal"
 
 	"github.com/0x5487/matching-engine/protocol"
 )
@@ -28,6 +27,9 @@ type MatchingEngine struct {
 	ring          *RingBuffer[InputEvent]
 	publishTrader Publisher
 	responsePool  *sync.Pool
+	// batch holds the engine-level logs (rejects and user events) of the last event
+	// it published. Only the event loop touches it, and it is reclaimed before reuse.
+	batch LogBatch
 }
 
 const (
@@ -64,82 +66,6 @@ type engineEventHandler struct {
 
 func (h *engineEventHandler) OnEvent(ev *InputEvent) {
 	h.engine.onEvent(ev)
-}
-
-// CreateMarket enqueues a typed create-market request and returns a future for completion.
-func (engine *MatchingEngine) CreateMarket(
-	ctx context.Context,
-	req *protocol.CreateMarketRequest,
-) (*Future[bool], error) {
-	if err := engine.validateTypedRequest(ctx, req); err != nil {
-		return nil, err
-	}
-	respChan := engine.acquireResponseChannel()
-	if err := engine.enqueue(ctx, req, nil, respChan); err != nil {
-		engine.releaseResponseChannel(respChan)
-		return nil, err
-	}
-	return &Future[bool]{
-		engine:   engine,
-		respChan: respChan,
-	}, nil
-}
-
-// SuspendMarket enqueues a typed suspend-market request and returns a future for completion.
-func (engine *MatchingEngine) SuspendMarket(
-	ctx context.Context,
-	req *protocol.SuspendMarketRequest,
-) (*Future[bool], error) {
-	if err := engine.validateTypedRequest(ctx, req); err != nil {
-		return nil, err
-	}
-	respChan := engine.acquireResponseChannel()
-	if err := engine.enqueue(ctx, req, nil, respChan); err != nil {
-		engine.releaseResponseChannel(respChan)
-		return nil, err
-	}
-	return &Future[bool]{
-		engine:   engine,
-		respChan: respChan,
-	}, nil
-}
-
-// ResumeMarket enqueues a typed resume-market request and returns a future for completion.
-func (engine *MatchingEngine) ResumeMarket(
-	ctx context.Context,
-	req *protocol.ResumeMarketRequest,
-) (*Future[bool], error) {
-	if err := engine.validateTypedRequest(ctx, req); err != nil {
-		return nil, err
-	}
-	respChan := engine.acquireResponseChannel()
-	if err := engine.enqueue(ctx, req, nil, respChan); err != nil {
-		engine.releaseResponseChannel(respChan)
-		return nil, err
-	}
-	return &Future[bool]{
-		engine:   engine,
-		respChan: respChan,
-	}, nil
-}
-
-// UpdateConfig enqueues a typed update-config request and returns a future for completion.
-func (engine *MatchingEngine) UpdateConfig(
-	ctx context.Context,
-	req *protocol.UpdateConfigRequest,
-) (*Future[bool], error) {
-	if err := engine.validateTypedRequest(ctx, req); err != nil {
-		return nil, err
-	}
-	respChan := engine.acquireResponseChannel()
-	if err := engine.enqueue(ctx, req, nil, respChan); err != nil {
-		engine.releaseResponseChannel(respChan)
-		return nil, err
-	}
-	return &Future[bool]{
-		engine:   engine,
-		respChan: respChan,
-	}, nil
 }
 
 // PlaceOrderAsync enqueues a typed place-order request without waiting for execution.
@@ -279,13 +205,19 @@ type snapshotQuery struct{}
 
 // TakeSnapshot captures a consistent snapshot of all order books and writes them to the specified directory.
 // It generates two files: `snapshot.bin` (binary data) and `metadata.json` (metadata).
+// The timestamp is the caller's logical time for the snapshot and is required: a call
+// without a positive one returns ErrInvalidParam before anything is taken or written.
 // Returns the metadata object or an error.
 func (engine *MatchingEngine) TakeSnapshot(
 	ctx context.Context,
 	outputDir string,
+	timestamp ...int64,
 ) (*SnapshotMetadata, error) {
 	if engine.isShutdown.Load() {
 		return nil, ErrShutdown
+	}
+	if len(timestamp) == 0 || timestamp[0] <= 0 {
+		return nil, fmt.Errorf("%w: a snapshot needs a logical timestamp", ErrInvalidParam)
 	}
 
 	respChan := engine.acquireResponseChannel()
@@ -309,7 +241,7 @@ func (engine *MatchingEngine) TakeSnapshot(
 		return nil, ctx.Err()
 	}
 
-	return engine.writeSnapshot(outputDir, results)
+	return engine.writeSnapshot(outputDir, results, timestamp[0])
 }
 
 // RestoreFromSnapshot restores the entire matching engine state from a snapshot.
@@ -442,6 +374,7 @@ func (engine *MatchingEngine) enqueueBatch(ctx context.Context, requests []any) 
 func (engine *MatchingEngine) writeSnapshot(
 	outputDir string,
 	results []snapshotResult,
+	timestamp int64,
 ) (*SnapshotMetadata, error) {
 	tmpDir := outputDir + ".tmp"
 	if err := os.RemoveAll(tmpDir); err != nil {
@@ -457,7 +390,6 @@ func (engine *MatchingEngine) writeSnapshot(
 		return nil, err
 	}
 
-	var globalSeqID uint64
 	markets := make([]MarketSegment, 0, len(results))
 	currentOffset := int64(0)
 	var snapshotErrors []error
@@ -489,10 +421,6 @@ func (engine *MatchingEngine) writeSnapshot(
 			Checksum: crc32.ChecksumIEEE(snapData),
 		})
 		currentOffset += length
-
-		if snap.LastCmdSeqID > globalSeqID {
-			globalSeqID = snap.LastCmdSeqID
-		}
 	}
 
 	if len(snapshotErrors) > 0 {
@@ -519,11 +447,10 @@ func (engine *MatchingEngine) writeSnapshot(
 	}
 
 	meta := &SnapshotMetadata{
-		SchemaVersion:      SnapshotSchemaVersion,
-		Timestamp:          time.Now().UnixNano(),
-		GlobalLastCmdSeqID: globalSeqID,
-		EngineVersion:      EngineVersion,
-		SnapshotChecksum:   snapshotChecksum,
+		SchemaVersion:    SnapshotSchemaVersion,
+		Timestamp:        timestamp,
+		EngineVersion:    EngineVersion,
+		SnapshotChecksum: snapshotChecksum,
 	}
 
 	if errMeta := engine.writeMetadata(tmpDir, meta); errMeta != nil {
@@ -628,8 +555,10 @@ func (engine *MatchingEngine) restoreMarket(f *os.File, segment MarketSegment, f
 		return err
 	}
 
-	book := newOrderBook(engine.engineID, segment.MarketID, engine.publishTrader)
-	book.Restore(&snap)
+	book := newOrderBookWithPublisher(engine.engineID, segment.MarketID, engine.publishTrader)
+	if err := book.Restore(&snap); err != nil {
+		return fmt.Errorf("restore market %s: %w", segment.MarketID, err)
+	}
 	engine.orderbooks[segment.MarketID] = book
 	return nil
 }
@@ -644,16 +573,11 @@ func (engine *MatchingEngine) processCommand(ev *InputEvent) {
 	}
 
 	switch request := req.(type) {
-	case *protocol.CreateMarketRequest:
-		engine.handleCreateMarketRequest(request, ev.Resp)
 	case *protocol.UserEventRequest:
 		engine.handleUserEvent(request)
 	case *protocol.PlaceOrderRequest,
 		*protocol.CancelOrderRequest,
-		*protocol.AmendOrderRequest,
-		*protocol.SuspendMarketRequest,
-		*protocol.ResumeMarketRequest,
-		*protocol.UpdateConfigRequest:
+		*protocol.AmendOrderRequest:
 		book := engine.orderbooks[base.MarketID]
 		if book == nil {
 			engine.rejectRequest(req, protocol.RejectReasonMarketNotFound)
@@ -661,27 +585,10 @@ func (engine *MatchingEngine) processCommand(ev *InputEvent) {
 			return
 		}
 		book.processCommand(ev)
-		if base.SeqID > 0 {
-			book.lastCmdSeqID.Store(base.SeqID)
-		}
 	default:
 		engine.rejectRequest(req, protocol.RejectReasonUnknownCommand)
 		engine.respondQueryError(ev, ErrUnknownCommand)
 	}
-}
-
-func (engine *MatchingEngine) handleCreateMarketRequest(
-	req *protocol.CreateMarketRequest,
-	resp chan<- any,
-) {
-	engine.handleCreateMarket(
-		req.CommandID,
-		req.Timestamp,
-		req.MarketID,
-		req.UserID,
-		req.MinLotSize,
-		resp,
-	)
 }
 
 func (engine *MatchingEngine) processQuery(ev *InputEvent) {
@@ -726,63 +633,6 @@ func (engine *MatchingEngine) handleSnapshotQuery(ev *InputEvent) {
 	}
 }
 
-// handleCreateMarket handles the creation of a new market.
-func (engine *MatchingEngine) handleCreateMarket(
-	cmdID string,
-	ts int64,
-	marketID string,
-	userID uint64,
-	minLotSize udecimal.Decimal,
-	resp chan<- any,
-) {
-	if ts <= 0 {
-		engine.rejectLog(cmdID, marketID, userID, protocol.RejectReasonInvalidPayload, ts)
-		if resp != nil {
-			resp <- errors.New(string(protocol.RejectReasonInvalidPayload))
-		}
-		return
-	}
-
-	if _, exists := engine.orderbooks[marketID]; exists {
-		engine.rejectLog(cmdID, marketID, userID, protocol.RejectReasonMarketAlreadyExists, ts)
-		if resp != nil {
-			resp <- errors.New(string(protocol.RejectReasonMarketAlreadyExists))
-		}
-		return
-	}
-
-	// Create and Store (no goroutine, no individual RingBuffer)
-	opts := []OrderBookOption{}
-	if !minLotSize.IsZero() {
-		opts = append(opts, WithLotSize(minLotSize))
-	}
-
-	newbook := newOrderBook(engine.engineID, marketID, engine.publishTrader, opts...)
-	engine.orderbooks[marketID] = newbook
-
-	log := NewAdminLog(
-		newbook.seqID.Add(1),
-		cmdID,
-		engine.engineID,
-		marketID,
-		userID,
-		"market_created",
-		ts,
-	)
-	batch := acquireLogBatch()
-	batch.Logs = append(batch.Logs, log)
-	engine.publishTrader.Publish(batch.Logs)
-	releaseBookLog(log)
-	batch.Release()
-
-	if resp != nil {
-		select {
-		case resp <- true:
-		default:
-		}
-	}
-}
-
 // handleUserEvent processes a generic user event.
 func (engine *MatchingEngine) handleUserEvent(req *protocol.UserEventRequest) {
 	if req.Timestamp <= 0 {
@@ -790,9 +640,10 @@ func (engine *MatchingEngine) handleUserEvent(req *protocol.UserEventRequest) {
 		return
 	}
 
-	// Create and Publish Log
-	log := NewUserEventLog(
-		req.SeqID,
+	// Create and Publish Log. A user event moves no depth, so its depth version is 0.
+	engine.batch.reclaim()
+	fillUserEventLog(
+		engine.batch.nextLog(),
 		req.CommandID,
 		engine.engineID,
 		req.UserID,
@@ -803,34 +654,7 @@ func (engine *MatchingEngine) handleUserEvent(req *protocol.UserEventRequest) {
 	)
 
 	// Publish via the shared publishTrader
-	batch := acquireLogBatch()
-	batch.Logs = append(batch.Logs, log)
-	engine.publishTrader.Publish(batch.Logs)
-	releaseBookLog(log)
-	batch.Release()
-}
-
-func (engine *MatchingEngine) rejectLog(
-	cmdID, marketID string,
-	userID uint64,
-	reason protocol.RejectReason,
-	ts int64,
-) {
-	log := NewRejectLog(
-		0,
-		cmdID,
-		engine.engineID,
-		marketID,
-		"", // OrderID and UserID are business data, not in envelope
-		userID,
-		reason,
-		ts,
-	)
-	batch := acquireLogBatch()
-	batch.Logs = append(batch.Logs, log)
-	engine.publishTrader.Publish(batch.Logs)
-	releaseBookLog(log)
-	batch.Release()
+	engine.publishTrader.Publish(engine.batch.Logs)
 }
 
 // respondQueryError returns a query-side error without waiting for timeout.
@@ -850,7 +674,9 @@ func (engine *MatchingEngine) rejectRequest(req any, reason protocol.RejectReaso
 	if !ok {
 		return
 	}
-	log := NewRejectLog(
+	engine.batch.reclaim()
+	fillRejectLog(
+		engine.batch.nextLog(),
 		0,
 		base.CommandID,
 		engine.engineID,
@@ -860,11 +686,7 @@ func (engine *MatchingEngine) rejectRequest(req any, reason protocol.RejectReaso
 		reason,
 		base.Timestamp,
 	)
-	batch := acquireLogBatch()
-	batch.Logs = append(batch.Logs, log)
-	engine.publishTrader.Publish(batch.Logs)
-	releaseBookLog(log)
-	batch.Release()
+	engine.publishTrader.Publish(engine.batch.Logs)
 }
 
 // requestOrderID extracts the business identifier used for reject logs.

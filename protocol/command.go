@@ -20,31 +20,25 @@ const (
 	CmdCancelOrder CommandType = 2
 	// CmdAmendOrder represents an amend-order command.
 	CmdAmendOrder CommandType = 3
-	// CmdCreateMarket represents a create-market command.
-	CmdCreateMarket CommandType = 11
-	// CmdSuspendMarket represents a suspend-market command.
-	CmdSuspendMarket CommandType = 12
-	// CmdResumeMarket represents a resume-market command.
-	CmdResumeMarket CommandType = 13
-	// CmdUpdateConfig represents an update-config command.
-	CmdUpdateConfig CommandType = 14
 	// CmdUserEvent represents a user-event command.
 	CmdUserEvent CommandType = 21
 )
 
 const (
 	stringLenSize    = 2
+	omsShardSize     = 4
+	stpGroupSize     = 8
+	stpModeSize      = 1
 	payloadLenSize   = 4
 	versionSize      = 1
 	userIDSize       = 8
 	commandTypeSize  = 1
-	seqIDSize        = 8
 	timestampLenSize = 8
 	sideFieldSize    = 1
 	orderTypeSize    = 1
 	minPayloadSize   = 2
 
-	requestHeaderSize = versionSize + userIDSize + commandTypeSize + seqIDSize + timestampLenSize
+	requestHeaderSize = versionSize + userIDSize + commandTypeSize + timestampLenSize
 	minRequestSize    = requestHeaderSize + stringLenSize + stringLenSize + payloadLenSize
 
 	maxUint16Value = 1<<16 - 1
@@ -64,7 +58,6 @@ var (
 
 // BaseCommand contains the shared metadata for all command requests.
 type BaseCommand struct {
-	SeqID     uint64 // Upstream-assigned monotonic sequence used to preserve logical command ordering.
 	CommandID string
 	UserID    uint64
 	MarketID  string
@@ -107,6 +100,26 @@ type PlaceOrderRequest struct {
 	Size        udecimal.Decimal `json:"size"`
 	VisibleSize udecimal.Decimal `json:"visible_size"`
 	QuoteSize   udecimal.Decimal `json:"quote_size"`
+	// StepSize is the unit of account for the base asset: a base balance has to be a whole number
+	// of steps or it cannot be reconciled against the ledger, so a quote-sized market order has to
+	// be floored to it. It must be positive whenever Size, VisibleSize or QuoteSize is non-zero: a
+	// quantity is checked to be a whole number of steps, and an order without a unit is refused.
+	// It travels on the order rather than living on the book so that a replay cannot disagree with
+	// itself about which unit was in force, and so that no producer can choose a unit the market
+	// does not use.
+	StepSize udecimal.Decimal `json:"step_size"`
+	// OmsShard, MakerFeeRate, TakerFeeRate, BaseAsset and QuoteAsset are the order's routing. The book stores them on
+	// the order and reports them back on every match and from Order; it never reads them.
+	OmsShard     uint32           `json:"oms_shard"`
+	MakerFeeRate udecimal.Decimal `json:"maker_fee_rate"`
+	TakerFeeRate udecimal.Decimal `json:"taker_fee_rate"`
+	BaseAsset    string           `json:"base_asset"`
+	QuoteAsset   string           `json:"quote_asset"`
+	// STPMode is required: zero is refused as invalid_payload, and CancelBoth with FOK is refused too. STPGroup is the
+	// order's self-trade group; zero means no group, so only the same UserID counts as a self trade. The book keeps both
+	// on the resting order.
+	STPMode  STPMode `json:"stp_mode"`
+	STPGroup uint64  `json:"stp_group"`
 }
 
 // Base returns the embedded BaseCommand.
@@ -129,48 +142,13 @@ type AmendOrderRequest struct {
 	OrderID  string           `json:"order_id"`
 	NewPrice udecimal.Decimal `json:"new_price"`
 	NewSize  udecimal.Decimal `json:"new_size"`
+	// StepSize is the unit NewSize must be a whole number of. It must be positive
+	// whenever NewSize is non-zero; a price-only amend (zero NewSize) needs none.
+	StepSize udecimal.Decimal `json:"step_size"`
 }
 
 // Base returns the embedded BaseCommand.
 func (r *AmendOrderRequest) Base() BaseCommand { return r.BaseCommand }
-
-// CreateMarketRequest represents a typed create-market command.
-type CreateMarketRequest struct {
-	BaseCommand
-
-	MinLotSize udecimal.Decimal `json:"min_lot_size"`
-}
-
-// Base returns the embedded BaseCommand.
-func (r *CreateMarketRequest) Base() BaseCommand { return r.BaseCommand }
-
-// SuspendMarketRequest represents a typed suspend-market command.
-type SuspendMarketRequest struct {
-	BaseCommand
-
-	Reason string `json:"reason"`
-}
-
-// Base returns the embedded BaseCommand.
-func (r *SuspendMarketRequest) Base() BaseCommand { return r.BaseCommand }
-
-// ResumeMarketRequest represents a typed resume-market command.
-type ResumeMarketRequest struct {
-	BaseCommand
-}
-
-// Base returns the embedded BaseCommand.
-func (r *ResumeMarketRequest) Base() BaseCommand { return r.BaseCommand }
-
-// UpdateConfigRequest represents a typed update-config command.
-type UpdateConfigRequest struct {
-	BaseCommand
-
-	MinLotSize udecimal.Decimal `json:"min_lot_size"`
-}
-
-// Base returns the embedded BaseCommand.
-func (r *UpdateConfigRequest) Base() BaseCommand { return r.BaseCommand }
 
 // UserEventRequest represents a typed user-event command.
 type UserEventRequest struct {
@@ -208,12 +186,28 @@ func MarshalRequest(req any) ([]byte, error) {
 		if len(r.OrderID) > maxUint16Value {
 			return nil, errStringTooLong
 		}
-		// side(1) + orderType(1) + orderID(string) + price(string) + size(string) + visibleSize(string) + quoteSize(string)
+		// side(1) + orderType(1) + orderID(string) + price(string) + size(string) + visibleSize(string) + quoteSize(string) + stepSize(string)
+		// + omsShard(uint32) + stpGroup(uint64) + stpMode(1) + makerFeeRate(string) + takerFeeRate(string) + baseAsset(string) + quoteAsset(string)
 		priceStr := r.Price.String()
 		sizeStr := r.Size.String()
 		visStr := r.VisibleSize.String()
 		quoteStr := r.QuoteSize.String()
-		pSize := sideFieldSize + orderTypeSize + stringLenSize*5 + len(r.OrderID) + len(priceStr) + len(sizeStr) + len(visStr) + len(quoteStr)
+		stepStr := r.StepSize.String()
+		makerRateStr := r.MakerFeeRate.String()
+		takerRateStr := r.TakerFeeRate.String()
+		pSize := sideFieldSize + orderTypeSize + stringLenSize*10 + len(
+			r.OrderID,
+		) + len(
+			priceStr,
+		) + len(
+			sizeStr,
+		) + len(
+			visStr,
+		) + len(
+			quoteStr,
+		) + len(
+			stepStr,
+		) + omsShardSize + stpGroupSize + stpModeSize + len(makerRateStr) + len(takerRateStr) + len(r.BaseAsset) + len(r.QuoteAsset)
 		buf := make([]byte, pSize)
 		offset := 0
 		buf[offset] = sideToUint8(r.Side)
@@ -240,7 +234,38 @@ func MarshalRequest(req any) ([]byte, error) {
 			return nil, err
 		}
 		offset += n
-		_, err = writeString(buf[offset:], quoteStr)
+		n, err = writeString(buf[offset:], quoteStr)
+		if err != nil {
+			return nil, err
+		}
+		offset += n
+		n, err = writeString(buf[offset:], stepStr)
+		if err != nil {
+			return nil, err
+		}
+		offset += n
+		binary.BigEndian.PutUint32(buf[offset:], r.OmsShard)
+		offset += omsShardSize
+		binary.BigEndian.PutUint64(buf[offset:], r.STPGroup)
+		offset += stpGroupSize
+		buf[offset] = uint8(r.STPMode)
+		offset += stpModeSize
+		n, err = writeString(buf[offset:], makerRateStr)
+		if err != nil {
+			return nil, err
+		}
+		offset += n
+		n, err = writeString(buf[offset:], takerRateStr)
+		if err != nil {
+			return nil, err
+		}
+		offset += n
+		n, err = writeString(buf[offset:], r.BaseAsset)
+		if err != nil {
+			return nil, err
+		}
+		offset += n
+		_, err = writeString(buf[offset:], r.QuoteAsset)
 		if err != nil {
 			return nil, err
 		}
@@ -265,7 +290,8 @@ func MarshalRequest(req any) ([]byte, error) {
 		}
 		priceStr := r.NewPrice.String()
 		sizeStr := r.NewSize.String()
-		buf := make([]byte, stringLenSize*3+len(r.OrderID)+len(priceStr)+len(sizeStr))
+		stepStr := r.StepSize.String()
+		buf := make([]byte, stringLenSize*4+len(r.OrderID)+len(priceStr)+len(sizeStr)+len(stepStr))
 		offset := 0
 		n, err := writeString(buf[offset:], r.OrderID)
 		if err != nil {
@@ -277,40 +303,12 @@ func MarshalRequest(req any) ([]byte, error) {
 			return nil, err
 		}
 		offset += n
-		_, err = writeString(buf[offset:], sizeStr)
+		n, err = writeString(buf[offset:], sizeStr)
 		if err != nil {
 			return nil, err
 		}
-		payload = buf
-	case *CreateMarketRequest:
-		wireType = CmdCreateMarket
-		s := r.MinLotSize.String()
-		buf := make([]byte, stringLenSize+len(s))
-		_, err := writeString(buf, s)
-		if err != nil {
-			return nil, err
-		}
-		payload = buf
-	case *SuspendMarketRequest:
-		wireType = CmdSuspendMarket
-		// Validate body string fields before building the buffer to avoid panicking.
-		if len(r.Reason) > maxUint16Value {
-			return nil, errStringTooLong
-		}
-		buf := make([]byte, stringLenSize+len(r.Reason))
-		_, err := writeString(buf, r.Reason)
-		if err != nil {
-			return nil, err
-		}
-		payload = buf
-	case *ResumeMarketRequest:
-		wireType = CmdResumeMarket
-		payload = []byte{}
-	case *UpdateConfigRequest:
-		wireType = CmdUpdateConfig
-		s := r.MinLotSize.String()
-		buf := make([]byte, stringLenSize+len(s))
-		_, err := writeString(buf, s)
+		offset += n
+		_, err = writeString(buf[offset:], stepStr)
 		if err != nil {
 			return nil, err
 		}
@@ -368,8 +366,6 @@ func MarshalRequest(req any) ([]byte, error) {
 	offset += 8
 	buf[offset] = uint8(wireType)
 	offset++
-	binary.BigEndian.PutUint64(buf[offset:], base.SeqID)
-	offset += 8
 	binary.BigEndian.PutUint64(buf[offset:], uint64(base.Timestamp))
 	offset += 8
 
@@ -384,6 +380,8 @@ func MarshalRequest(req any) ([]byte, error) {
 	}
 	offset += n
 
+	// payloadSize is non-negative and fits in uint32.
+	/* #nosec G115 */
 	binary.BigEndian.PutUint32(buf[offset:], uint32(payloadSize))
 	offset += 4
 
@@ -407,8 +405,6 @@ func UnmarshalRequest(data []byte) (any, error) {
 	offset += 8
 	cmdType := CommandType(data[offset])
 	offset++
-	seqID := binary.BigEndian.Uint64(data[offset:])
-	offset += 8
 	timestampValue := binary.BigEndian.Uint64(data[offset:])
 	if timestampValue > maxInt64Value {
 		return nil, errInvalidRequest
@@ -439,7 +435,6 @@ func UnmarshalRequest(data []byte) (any, error) {
 	pData := data[offset : offset+payloadLen]
 
 	base := BaseCommand{
-		SeqID:     seqID,
 		CommandID: commandID,
 		UserID:    userID,
 		MarketID:  marketID,
@@ -452,6 +447,7 @@ func UnmarshalRequest(data []byte) (any, error) {
 			return nil, io.ErrUnexpectedEOF
 		}
 		pOffset := 0
+		/* #nosec G115 */
 		side := Side(pData[pOffset])
 		pOffset++
 		orderType := OrderTypeFromUint8(pData[pOffset])
@@ -488,7 +484,7 @@ func UnmarshalRequest(data []byte) (any, error) {
 			return nil, errInvalidDecimal
 		}
 		pOffset += n
-		quoteStr, _, err := readString(pData[pOffset:])
+		quoteStr, n, err := readString(pData[pOffset:])
 		if err != nil {
 			return nil, err
 		}
@@ -496,16 +492,73 @@ func UnmarshalRequest(data []byte) (any, error) {
 		if err != nil {
 			return nil, errInvalidDecimal
 		}
+		pOffset += n
+		stepStr, n, err := readString(pData[pOffset:])
+		if err != nil {
+			return nil, err
+		}
+		stepSize, err := udecimal.Parse(stepStr)
+		if err != nil {
+			return nil, errInvalidDecimal
+		}
+		pOffset += n
+		if len(pData[pOffset:]) < omsShardSize {
+			return nil, io.ErrUnexpectedEOF
+		}
+		omsShard := binary.BigEndian.Uint32(pData[pOffset:])
+		pOffset += omsShardSize
+		if len(pData[pOffset:]) < stpGroupSize+stpModeSize {
+			return nil, io.ErrUnexpectedEOF
+		}
+		stpGroup := binary.BigEndian.Uint64(pData[pOffset:])
+		pOffset += stpGroupSize
+		stpMode := STPMode(pData[pOffset])
+		pOffset += stpModeSize
+		makerRateStr, n, err := readString(pData[pOffset:])
+		if err != nil {
+			return nil, err
+		}
+		makerRate, err := udecimal.Parse(makerRateStr)
+		if err != nil {
+			return nil, errInvalidDecimal
+		}
+		pOffset += n
+		takerRateStr, n, err := readString(pData[pOffset:])
+		if err != nil {
+			return nil, err
+		}
+		takerRate, err := udecimal.Parse(takerRateStr)
+		if err != nil {
+			return nil, errInvalidDecimal
+		}
+		pOffset += n
+		baseAsset, n, err := readString(pData[pOffset:])
+		if err != nil {
+			return nil, err
+		}
+		pOffset += n
+		quoteAsset, _, err := readString(pData[pOffset:])
+		if err != nil {
+			return nil, err
+		}
 
 		return &PlaceOrderRequest{
-			BaseCommand: base,
-			OrderID:     orderID,
-			Side:        side,
-			OrderType:   orderType,
-			Price:       price,
-			Size:        size,
-			VisibleSize: visibleSize,
-			QuoteSize:   quoteSize,
+			BaseCommand:  base,
+			OrderID:      orderID,
+			Side:         side,
+			OrderType:    orderType,
+			Price:        price,
+			Size:         size,
+			VisibleSize:  visibleSize,
+			QuoteSize:    quoteSize,
+			StepSize:     stepSize,
+			OmsShard:     omsShard,
+			MakerFeeRate: makerRate,
+			TakerFeeRate: takerRate,
+			BaseAsset:    baseAsset,
+			QuoteAsset:   quoteAsset,
+			STPMode:      stpMode,
+			STPGroup:     stpGroup,
 		}, nil
 	case CmdCancelOrder:
 		orderID, _, err := readString(pData)
@@ -532,11 +585,20 @@ func UnmarshalRequest(data []byte) (any, error) {
 			return nil, errInvalidDecimal
 		}
 		pOffset += n
-		sizeStr, _, err := readString(pData[pOffset:])
+		sizeStr, n, err := readString(pData[pOffset:])
 		if err != nil {
 			return nil, err
 		}
 		size, err := udecimal.Parse(sizeStr)
+		if err != nil {
+			return nil, errInvalidDecimal
+		}
+		pOffset += n
+		stepStr, _, err := readString(pData[pOffset:])
+		if err != nil {
+			return nil, err
+		}
+		stepSize, err := udecimal.Parse(stepStr)
 		if err != nil {
 			return nil, errInvalidDecimal
 		}
@@ -545,43 +607,7 @@ func UnmarshalRequest(data []byte) (any, error) {
 			OrderID:     orderID,
 			NewPrice:    price,
 			NewSize:     size,
-		}, nil
-	case CmdCreateMarket:
-		s, _, err := readString(pData)
-		if err != nil {
-			return nil, err
-		}
-		minLotSize, err := udecimal.Parse(s)
-		if err != nil {
-			return nil, errInvalidDecimal
-		}
-		return &CreateMarketRequest{
-			BaseCommand: base,
-			MinLotSize:  minLotSize,
-		}, nil
-	case CmdSuspendMarket:
-		reason, _, err := readString(pData)
-		if err != nil {
-			return nil, err
-		}
-		return &SuspendMarketRequest{
-			BaseCommand: base,
-			Reason:      reason,
-		}, nil
-	case CmdResumeMarket:
-		return &ResumeMarketRequest{BaseCommand: base}, nil
-	case CmdUpdateConfig:
-		s, _, err := readString(pData)
-		if err != nil {
-			return nil, err
-		}
-		minLotSize, err := udecimal.Parse(s)
-		if err != nil {
-			return nil, errInvalidDecimal
-		}
-		return &UpdateConfigRequest{
-			BaseCommand: base,
-			MinLotSize:  minLotSize,
+			StepSize:    stepSize,
 		}, nil
 	case CmdUserEvent:
 		pOffset := 0

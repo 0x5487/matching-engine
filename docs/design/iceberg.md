@@ -92,6 +92,15 @@ Implications:
 - trade logs still report the actual executed quantity
 - cancel logs account for both visible and hidden remainder when applicable
 
+Each quantity on the log has one meaning (see the README, "Log quantity fields"). `Remaining`
+and `OldRemaining` are the order's total (visible plus hidden): an open carries the total after
+it rests, a cancel the total it removes, an amend the new and the old total. Depth needs the
+visible part, which the log carries as `VisibleAdded` (an open) or `VisibleRemoved` (a cancel or
+an amend: the visible size the log takes off the book, at `OldPrice` when priority is lost, at
+`Price` otherwise). Depth moves by `VisibleAdded`, `VisibleRemoved` and `MatchSize`, never by a
+total. A cancel of an iceberg with visible size 2 and total size 10 has `Remaining` 10 and
+`VisibleRemoved` 2.
+
 ## 5. Amend and Cancel Semantics
 
 Iceberg orders follow the same amend framework described in [amend.md](./amend.md).
@@ -99,9 +108,14 @@ Iceberg orders follow the same amend framework described in [amend.md](./amend.m
 Current behavior:
 
 - size decrease consumes hidden quantity first when possible
+- a decrease that stays inside the hidden size changes no visible depth and does not advance the depth version
 - price change loses priority
 - size increase loses priority
 - cancel removes both visible and hidden remainder from engine state
+
+## 5.1 Fill-or-Kill Feasibility
+
+A fill-or-kill order is feasible when the resting visible plus hidden size on its side, within its price bound, covers its size. The hidden size counts because a taker that eats a visible part reloads the hidden part at the same price during the same call. Each price unit keeps its visible total and its hidden total, and both are maintained on insert, removal, replenish and in-place amend. A fill-or-kill that is short even counting hidden size is refused `insufficient_size`.
 
 ## 6. Snapshot and Restore
 

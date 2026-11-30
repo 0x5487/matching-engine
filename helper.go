@@ -4,8 +4,16 @@ import (
 	"github.com/0x5487/matching-engine/protocol"
 )
 
-// CalculateDepthChange calculates the depth change based on the book log.
-// It returns a DepthChange struct indicating which side and price level should be updated.
+// CalculateDepthChange is the only rule for how a book log moves depth. It returns
+// the side, the price level and the signed visible size change that the log causes.
+// DepthDeltaBuilder applies this and nothing else, so a consumer and the matching
+// book cannot disagree about the same log.
+//
+// Only the visible quantities are read here: VisibleAdded for an open, MatchSize
+// for a match and VisibleRemoved for a cancel or an amend. Remaining and
+// OldRemaining are order totals (the visible part plus the hidden part) and depth
+// does not count them. See OrderBookLog.
+//
 // Note: For LogTypeMatch, the side returned is the Maker's side (opposite of the log's side).
 func CalculateDepthChange(log *OrderBookLog) DepthChange {
 	switch log.Type {
@@ -13,13 +21,13 @@ func CalculateDepthChange(log *OrderBookLog) DepthChange {
 		return DepthChange{
 			Side:     log.Side,
 			Price:    log.Price,
-			SizeDiff: log.Size,
+			SizeDiff: log.VisibleAdded,
 		}
 	case protocol.LogTypeCancel:
 		return DepthChange{
 			Side:     log.Side,
 			Price:    log.Price,
-			SizeDiff: log.Size.Neg(),
+			SizeDiff: log.VisibleRemoved.Neg(),
 		}
 	case protocol.LogTypeMatch:
 		// Match reduces liquidity from the Maker side.
@@ -31,26 +39,18 @@ func CalculateDepthChange(log *OrderBookLog) DepthChange {
 		return DepthChange{
 			Side:     makerSide,
 			Price:    log.Price,
-			SizeDiff: log.Size.Neg(),
+			SizeDiff: log.MatchSize.Neg(),
 		}
 	case protocol.LogTypeAmend:
-		// Scenario 1: Priority Lost (Price changed OR Size increased)
-		// Logic: The order is removed from the book. The new order will be handled by a subsequent protocol.LogTypeOpen or protocol.LogTypeMatch.
-		// So we only need to remove the OldSize from OldPrice.
-		if !log.OldPrice.Equal(log.Price) || log.Size.GreaterThan(log.OldSize) {
-			return DepthChange{
-				Side:     log.Side,
-				Price:    log.OldPrice,
-				SizeDiff: log.OldSize.Neg(),
-			}
-		}
-
-		// Scenario 2: Priority Kept (Price same AND Size decreased)
-		// Logic: Update in-place. The difference is (NewSize - OldSize).
+		// One rule for every amend. The visible part the amend takes off the book is
+		// removed from OldPrice: an amend that keeps its price and shrinks in place
+		// has OldPrice equal to Price, and a priority-losing amend (a new price or a
+		// growth) leaves the old level, while its re-match is logged separately as an
+		// open or a match at the new price.
 		return DepthChange{
 			Side:     log.Side,
-			Price:    log.Price,
-			SizeDiff: log.Size.Sub(log.OldSize),
+			Price:    log.OldPrice,
+			SizeDiff: log.VisibleRemoved.Neg(),
 		}
 	case protocol.LogTypeReject, protocol.LogTypeUser, protocol.LogTypeAdmin:
 		// Rejected orders never entered the book, so no depth change.

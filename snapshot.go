@@ -5,31 +5,26 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-
-	"github.com/quagmt/udecimal"
-
-	"github.com/0x5487/matching-engine/protocol"
 )
 
 // OrderBookSnapshot contains the full state of a single OrderBook.
 type OrderBookSnapshot struct {
-	MarketID     string                  `json:"market_id"`
-	SeqID        uint64                  `json:"seq_id"`          // Current BookLog sequence ID
-	LastCmdSeqID uint64                  `json:"last_cmd_seq_id"` // Last processed command sequence ID from MQ
-	TradeID      uint64                  `json:"trade_id"`        // Current Trade sequence ID
-	Bids         []*Order                `json:"bids"`            // Ordered list of bids (best price first)
-	Asks         []*Order                `json:"asks"`            // Ordered list of asks (best price first)
-	State        protocol.OrderBookState `json:"state"`
-	MinLotSize   udecimal.Decimal        `json:"min_lot_size"`
+	MarketID string `json:"market_id"`
+	// SeqID is the book depth version this snapshot was taken at. It advances once
+	// per SDK call that moves visible depth, so restoring this value lets the book
+	// resume the version a downstream reader is already following.
+	SeqID   uint64   `json:"seq_id"`
+	TradeID uint64   `json:"trade_id"` // Current Trade sequence ID
+	Bids    []*Order `json:"bids"`     // Ordered list of bids (best price first)
+	Asks    []*Order `json:"asks"`     // Ordered list of asks (best price first)
 }
 
 // SnapshotMetadata holds the global metadata for a snapshot (stored in metadata.json).
 type SnapshotMetadata struct {
-	SchemaVersion      int    `json:"schema_version"`         // Snapshot schema version for backward compatibility
-	Timestamp          int64  `json:"timestamp"`              // Unix Nano
-	GlobalLastCmdSeqID uint64 `json:"global_last_cmd_seq_id"` // Global MQ offset to resume from (max of all markets)
-	EngineVersion      string `json:"engine_version"`         // Engine version
-	SnapshotChecksum   uint32 `json:"snapshot_checksum"`      // CRC32 of the entire snapshot.bin file
+	SchemaVersion    int    `json:"schema_version"`    // Snapshot schema version for backward compatibility
+	Timestamp        int64  `json:"timestamp"`         // Logical timestamp the caller gave; required, never derived
+	EngineVersion    string `json:"engine_version"`    // Engine version
+	SnapshotChecksum uint32 `json:"snapshot_checksum"` // CRC32 of the entire snapshot.bin file
 }
 
 // SnapshotFileFooter is the footer structure stored at the end of snapshot.bin.

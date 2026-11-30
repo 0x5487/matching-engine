@@ -11,7 +11,7 @@ import (
 
 const (
 	// EngineVersion is the current version of the matching engine.
-	EngineVersion = "v1.0.0"
+	EngineVersion = "v0.9.0"
 
 	// SnapshotSchemaVersion is the current version of the snapshot schema
 	// Increment this when the snapshot format changes in a backward-incompatible way.
@@ -46,6 +46,9 @@ const (
 	Cancel OrderType = protocol.OrderTypeCancel
 )
 
+// STPMode is how a taker reacts to a resting order of the same user or STP group.
+type STPMode = protocol.STPMode
+
 // Order represents the state of an order in the order book.
 // This is the serializable state used for snapshots.
 type Order struct {
@@ -60,6 +63,29 @@ type Order struct {
 	// Iceberg fields
 	VisibleLimit udecimal.Decimal `json:"visible_limit,omitzero"`
 	HiddenSize   udecimal.Decimal `json:"hidden_size,omitzero"`
+
+	// Routing fields. The caller of PlaceOrder sets them and the book never reads them: it keeps them with the order
+	// so that whoever settles a fill of this order can find its shard, fee rates and assets from the book alone.
+	OmsShard     uint32           `json:"oms_shard"`
+	MakerFeeRate udecimal.Decimal `json:"maker_fee_rate,omitzero"`
+	TakerFeeRate udecimal.Decimal `json:"taker_fee_rate,omitzero"`
+	BaseAsset    string           `json:"base_asset,omitempty"`
+	QuoteAsset   string           `json:"quote_asset,omitempty"`
+	// FilledSize is the base size this order has traded so far, over its whole life: each match adds to it, and an
+	// amend does not change it.
+	FilledSize udecimal.Decimal `json:"filled_size,omitzero"`
+
+	// STPGroup and STPMode are the order's self-trade prevention. A taker's own mode decides what happens when it meets
+	// a resting order of its user or group; the mode a resting order carries is read only when an amend makes it a
+	// taker again. Zero STPGroup means no group.
+	STPGroup uint64  `json:"stp_group,omitzero"`
+	STPMode  STPMode `json:"stp_mode,omitzero"`
+
+	// key is the canonical key of Price, computed once when the order enters the
+	// book (PlaceOrder, AmendOrder or Restore). Insert, remove and resize use it so
+	// the price is not keyed again on every lookup.
+	key    priceKey
+	keySet bool
 
 	// Intrusive linked list pointers (ignored by JSON)
 	next *Order

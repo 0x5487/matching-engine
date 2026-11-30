@@ -50,18 +50,6 @@ const (
 	OrderTypeCancel OrderType = "cancel" // The order has been canceled
 )
 
-// OrderBookState represents the operational status of a market.
-type OrderBookState uint8
-
-const (
-	// OrderBookStateRunning indicates the order book is running.
-	OrderBookStateRunning OrderBookState = 1
-	// OrderBookStateSuspended indicates the order book is suspended.
-	OrderBookStateSuspended OrderBookState = 2
-	// OrderBookStateHalted indicates the order book is halted.
-	OrderBookStateHalted OrderBookState = 3
-)
-
 const (
 	// OrderTypeUnknownUint8 represents an unknown order type in binary format.
 	OrderTypeUnknownUint8 uint8 = 0
@@ -119,6 +107,32 @@ func OrderTypeFromUint8(v uint8) OrderType {
 	}
 }
 
+// STPMode is how a taker reacts when the order it would trade with belongs to the same user or the same STP group.
+// The taker's mode decides; the resting order's own mode is read only when an amend makes it a taker again.
+type STPMode uint8
+
+const (
+	// STPModeCancelMaker cancels the resting order and lets the taker walk on. The value 0 is not a mode: it means the
+	// caller sent none, and the book refuses the order.
+	STPModeCancelMaker STPMode = 1
+	// STPModeCancelTaker ends the taker's remainder and leaves the resting order on the book.
+	STPModeCancelTaker STPMode = 2
+	// STPModeCancelBoth cancels the resting order and ends the taker's remainder. It is refused with FOK.
+	STPModeCancelBoth STPMode = 3
+	// STPModeNone turns self-trade prevention off for this order as a taker.
+	STPModeNone STPMode = 4
+)
+
+// CancelReason says why a Cancel log removed an order.
+type CancelReason string
+
+const (
+	// CancelReasonUser is a cancel the order's owner asked for.
+	CancelReasonUser CancelReason = "user"
+	// CancelReasonSTP is a resting order the book canceled to prevent a self trade.
+	CancelReasonSTP CancelReason = "stp"
+)
+
 // LogType represents the type of event log.
 type LogType string
 
@@ -147,12 +161,18 @@ const (
 	RejectReasonNone RejectReason = ""
 	// RejectReasonNoLiquidity indicates no orders available to match.
 	RejectReasonNoLiquidity RejectReason = "no_liquidity" // Market/IOC/FOK: No orders available to match
+	// RejectReasonPriceProtection indicates a market order with a protection price
+	// stopped at the next level beyond that price. The reject carries the unfilled remainder.
+	RejectReasonPriceProtection RejectReason = "price_protection" // Market: Next level is beyond the protection price
 	// RejectReasonPriceMismatch indicates price does not meet requirements.
 	RejectReasonPriceMismatch RejectReason = "price_mismatch" // IOC/FOK: Price does not meet requirements
 	// RejectReasonInsufficientSize indicates order cannot be fully filled.
 	RejectReasonInsufficientSize RejectReason = "insufficient_size" // FOK: Cannot be fully filled
 	// RejectReasonPostOnlyMatch indicates PostOnly order would match immediately.
 	RejectReasonPostOnlyMatch RejectReason = "post_only_match" // PostOnly: Would match immediately
+	// RejectReasonSelfTradePrevented indicates the taker's remainder ended because it would have traded with an order
+	// of the same user or STP group.
+	RejectReasonSelfTradePrevented RejectReason = "self_trade_prevented"
 	// RejectReasonDuplicateID indicates duplicate order ID.
 	RejectReasonDuplicateID RejectReason = "duplicate_order_id"
 	// RejectReasonOrderNotFound indicates order not found for cancel/amend.
@@ -166,10 +186,6 @@ const (
 	RejectReasonMarketNotFound RejectReason = "market_not_found"
 	// RejectReasonMarketAlreadyExists is returned when the market ID is already in use.
 	RejectReasonMarketAlreadyExists RejectReason = "market_already_exists"
-	// RejectReasonMarketSuspended is returned when the market is suspended.
-	RejectReasonMarketSuspended RejectReason = "market_suspended"
-	// RejectReasonMarketHalted is returned when the market is permanently halted.
-	RejectReasonMarketHalted RejectReason = "market_halted"
 	// RejectReasonUnauthorized is returned when the operator is not authorized.
 	RejectReasonUnauthorized RejectReason = "unauthorized"
 )
