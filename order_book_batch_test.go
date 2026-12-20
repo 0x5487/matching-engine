@@ -390,4 +390,34 @@ func TestSyncCalls_AllocsDoNotGrow(t *testing.T) {
 		})
 		require.Zero(t, allocs, "CancelOrder (before: 3)")
 	})
+
+	t.Run("cancel orders", func(t *testing.T) {
+		const batchSize = 64
+		book := NewOrderBook(batchMarket)
+		reqs := make([]*CancelOrdersRequest, runs+1)
+		for i := range reqs {
+			ids := make([]string, batchSize)
+			for j := range batchSize {
+				id := "b" + strconv.Itoa(i) + "-" + strconv.Itoa(j)
+				_, err := book.PlaceOrder(batchPlace(batchMarket, id, protocol.SideSell, 100, 1))
+				require.NoError(t, err)
+				ids[j] = id
+			}
+			reqs[i] = &CancelOrdersRequest{
+				CommandID: "cmd-cancel-batch-" + strconv.Itoa(i),
+				UserID:    1,
+				Timestamp: 2,
+				OrderIDs:  ids,
+			}
+		}
+		outcomes := make([]CancelOutcome, batchSize)
+		var lastErr error
+		i := 0
+		allocs := testing.AllocsPerRun(runs, func() {
+			_, lastErr = book.CancelOrders(reqs[i], outcomes)
+			i++
+		})
+		require.NoError(t, lastErr)
+		require.Zero(t, allocs, "CancelOrders (64 orders)")
+	})
 }

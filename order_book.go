@@ -388,72 +388,52 @@ func (book *OrderBook) CancelOrder(req *protocol.CancelOrderRequest) (CancelResu
 	defer book.endCall()
 	book.batch.reclaim()
 
-	// The lookup runs before the payload checks so a refused cancel still reports the order it found: a caller answers
-	// with the order's own quantities even when the book refuses the command. The refusal keeps its own reason.
-	order, found := book.findOrder(req.OrderID)
-	res := CancelResult{Found: found}
-	if found {
-		res.UserID = order.UserID
-		res.FilledSize = order.FilledSize
-		res.Remaining = order.Size.Add(order.HiddenSize)
-	}
-	if req.Timestamp <= 0 || req.OrderID == "" {
-		batch, err := book.rejectCall(
-			req.CommandID,
-			req.OrderID,
-			req.UserID,
-			protocol.RejectReasonInvalidPayload,
-			req.Timestamp,
-		)
-		if err != nil {
-			return CancelResult{}, err
-		}
-		res.Batch = batch
-		return res, nil
-	}
+	outcome := book.cancelOne(req.CommandID, req.UserID, req.OrderID, req.Timestamp)
+	return CancelResult{
+		Batch:      &book.batch,
+		UserID:     outcome.UserID,
+		FilledSize: outcome.FilledSize,
+		Remaining:  outcome.Remaining,
+		Found:      outcome.Found,
+	}, nil
+}
 
-	if !found || order.UserID != req.UserID {
-		batch, err := book.rejectCall(
-			req.CommandID,
-			req.OrderID,
-			req.UserID,
-			protocol.RejectReasonOrderNotFound,
-			req.Timestamp,
-		)
-		if err != nil {
-			return CancelResult{}, err
-		}
-		res.Batch = batch
-		return res, nil
+// CancelOrdersRequest asks for several resting orders of one user to be canceled in one call.
+type CancelOrdersRequest struct {
+	CommandID string
+	UserID    uint64
+	Timestamp int64
+	OrderIDs  []string
+}
+
+// CancelOutcome is what CancelOrders did with one order ID. An empty Reason means the order was canceled. Done is false
+// when the call ended before finishing that entry, for example because of a panic. The remaining fields match
+// CancelResult.
+type CancelOutcome struct {
+	Done       bool
+	Found      bool
+	UserID     uint64
+	FilledSize udecimal.Decimal
+	Remaining  udecimal.Decimal
+	Reason     protocol.RejectReason
+}
+
+// CancelOrders cancels several resting orders of one user in one call, advancing the book depth version at most once.
+// It clears outcomes at entry and writes each CancelOutcome only after that order finishes, so a panic leaves later
+// entries zeroed. The returned batch belongs to the book and stays valid until the next call on the same book.
+func (book *OrderBook) CancelOrders(req *CancelOrdersRequest, outcomes []CancelOutcome) (*LogBatch, error) {
+	if req == nil || len(req.OrderIDs) == 0 || len(outcomes) != len(req.OrderIDs) {
+		return nil, ErrInvalidParam
 	}
+	book.beginCall()
+	defer book.endCall()
+	book.batch.reclaim()
+	clear(outcomes)
 
-	myQueue := book.bidQueue
-	if order.Side == Sell {
-		myQueue = book.askQueue
+	for i, orderID := range req.OrderIDs {
+		outcomes[i] = book.cancelOne(req.CommandID, req.UserID, orderID, req.Timestamp)
 	}
-
-	myQueue.removeOrder(order)
-	log := fillCancelLog(
-		book.batch.nextLog(),
-		book.depthSeq(),
-		req.CommandID,
-		book.engineID,
-		book.marketID,
-		order.ID,
-		order.UserID,
-		order.Side,
-		order.Price,
-		res.Remaining,
-		order.Type,
-		req.Timestamp,
-	)
-	// The whole visible part leaves the book at its price. The hidden part was
-	// never depth, so it does not appear here even though Remaining carries it.
-	log.VisibleRemoved = order.Size
-	releaseOrder(order)
-	res.Batch = &book.batch
-
-	return res, nil
+	return &book.batch, nil
 }
 
 // amendChangesDepth reports whether an amend alters the book's visible depth.
@@ -667,6 +647,64 @@ func (book *OrderBook) Remaining(orderID string) (udecimal.Decimal, bool) {
 		return udecimal.Zero, false
 	}
 	return order.Size.Add(order.HiddenSize), true
+}
+
+// cancelOne processes a single order cancellation inside an active call. The lookup runs before the payload checks so
+// a refused cancel still reports the order it found; an invalid payload takes precedence over a missing order or wrong
+// owner. A cancel removes only the visible part from depth, while Remaining carries visible plus hidden.
+func (book *OrderBook) cancelOne(commandID string, userID uint64, orderID string, timestamp int64) CancelOutcome {
+	order, found := book.findOrder(orderID)
+	outcome := CancelOutcome{Done: true, Found: found}
+	if found {
+		outcome.UserID = order.UserID
+		outcome.FilledSize = order.FilledSize
+		outcome.Remaining = order.Size.Add(order.HiddenSize)
+	}
+	switch {
+	case timestamp <= 0 || orderID == "":
+		outcome.Reason = protocol.RejectReasonInvalidPayload
+	case !found || order.UserID != userID:
+		outcome.Reason = protocol.RejectReasonOrderNotFound
+	default:
+	}
+	if outcome.Reason != "" {
+		fillRejectLog(
+			book.batch.nextLog(),
+			0,
+			commandID,
+			book.engineID,
+			book.marketID,
+			orderID,
+			userID,
+			outcome.Reason,
+			timestamp,
+		)
+		return outcome
+	}
+
+	myQueue := book.bidQueue
+	if order.Side == Sell {
+		myQueue = book.askQueue
+	}
+
+	myQueue.removeOrder(order)
+	log := fillCancelLog(
+		book.batch.nextLog(),
+		book.depthSeq(),
+		commandID,
+		book.engineID,
+		book.marketID,
+		order.ID,
+		order.UserID,
+		order.Side,
+		order.Price,
+		outcome.Remaining,
+		order.Type,
+		timestamp,
+	)
+	log.VisibleRemoved = order.Size
+	releaseOrder(order)
+	return outcome
 }
 
 // beginCall starts an SDK call. The call's depth logs take the next version, and

@@ -10,7 +10,7 @@ import (
 
 // LogBatch is the logs one call produced, in the order the book produced them.
 //
-// A book returns its own batch from PlaceOrder, CancelOrder and AmendOrder. The
+// A book returns its own batch from PlaceOrder, CancelOrder, CancelOrders and AmendOrder. The
 // batch and the logs in it are valid until the next call on the same book, which
 // reclaims them when it starts: the batch is emptied and the storage it points
 // into is zeroed for reuse. A caller that keeps a log, or the Logs slice, past

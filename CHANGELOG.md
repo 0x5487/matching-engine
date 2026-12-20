@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Unreleased
+
+- feature: `OrderBook.CancelOrders` (`CancelOrdersRequest`, `CancelOutcome`) cancels several orders of one user in one call, sharing the per-order rules with `CancelOrder` and advancing the depth version at most once. It clears `outcomes` at entry and writes each entry after that order finishes, so `Done` is false when the call ended (such as on a panic) before reaching that entry.
+
 ## v0.9.0 (2026-11-30)
 
 - breaking: `PlaceOrderRequest` carries `STPMode` and `STPGroup`, and `STPMode` is required. Zero, and any value outside 1-4, is not a mode and is refused with `invalid_payload`, and the book does not move; `STPModeCancelBoth` with a `FOK` order is refused the same way. The binary request codec writes `STPGroup` (8 bytes) and `STPMode` (1 byte) after `OmsShard`, so placement bytes written before this change no longer decode. `OrderBook.Restore` returns an error wrapping `ErrInvalidParam` for a resting order whose `STPMode` is zero, with the book left as it was. **Action required:** send `STPMode` on every `PlaceOrderRequest` (`STPModeNone` keeps today's behaviour); redeploy producers and consumers from the same binary; discard snapshots taken before this change and rebuild them from the command log.
