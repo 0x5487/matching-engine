@@ -761,6 +761,11 @@ func TestCancelOrders_MatchesSingleCancelsAndAggregatedBook(t *testing.T) {
 				OrderIDs:  ids,
 			}, gotOutcomes)
 			require.NoError(t, err)
+			batchLogs := make([]OrderBookLog, len(batch.Logs))
+			for i, l := range batch.Logs {
+				batchLogs[i] = *l
+			}
+			require.Len(t, batchLogs, len(ids))
 
 			builder.AddBatch(batch.Logs)
 			if builder.Flush(bookBatch, &delta) {
@@ -780,6 +785,18 @@ func TestCancelOrders_MatchesSingleCancelsAndAggregatedBook(t *testing.T) {
 					OrderID: id,
 				})
 				require.NoError(t, err)
+				require.Len(t, res.Batch.Logs, 1)
+				singleLog := *res.Batch.Logs[0]
+				gotLog := batchLogs[i]
+				if gotLog.Type == protocol.LogTypeReject {
+					assert.Equal(t, uint64(0), gotLog.SeqID, "step %d idx %d batch reject seq", step, i)
+					assert.Equal(t, uint64(0), singleLog.SeqID, "step %d idx %d single reject seq", step, i)
+				} else {
+					assert.Equal(t, beforeSeq+1, gotLog.SeqID, "step %d idx %d batch cancel seq", step, i)
+				}
+				gotLog.SeqID = 0
+				singleLog.SeqID = 0
+				assert.Equal(t, singleLog, gotLog, "step %d idx %d log", step, i)
 				want := outcomeFromSingleResult(res)
 				assertOutcome(t, gotOutcomes[i], want, "step "+strconv.Itoa(step)+" idx "+strconv.Itoa(i))
 				switch {
@@ -819,4 +836,54 @@ func TestCancelOrders_MatchesSingleCancelsAndAggregatedBook(t *testing.T) {
 	assert.Positive(t, icebergs)
 	assert.Positive(t, noopBatches)
 	assert.Positive(t, multiCancelBatches)
+}
+
+func TestCancel_LogsCarryEngineAndMarketID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("single CancelOrder", func(t *testing.T) {
+		t.Parallel()
+		book := NewOrderBook("BTC-USDT", WithEngineID("eng-1"))
+		placeCopy(t, book, routedPlace("o1", 7, Buy, 100, 2, 1))
+
+		cancelRes, err := book.CancelOrder(cancelResultOf("o1", 7))
+		require.NoError(t, err)
+		require.Len(t, cancelRes.Batch.Logs, 1)
+		assert.Equal(t, protocol.LogTypeCancel, cancelRes.Batch.Logs[0].Type)
+		assert.Equal(t, "eng-1", cancelRes.Batch.Logs[0].EngineID)
+		assert.Equal(t, "BTC-USDT", cancelRes.Batch.Logs[0].MarketID)
+		assert.Equal(t, Buy, cancelRes.Batch.Logs[0].Side)
+		assert.True(t, cancelRes.Batch.Logs[0].Price.Equal(udecimal.MustParse("100")))
+
+		rejectRes, err := book.CancelOrder(cancelResultOf("missing", 7))
+		require.NoError(t, err)
+		require.Len(t, rejectRes.Batch.Logs, 1)
+		assert.Equal(t, protocol.LogTypeReject, rejectRes.Batch.Logs[0].Type)
+		assert.Equal(t, "eng-1", rejectRes.Batch.Logs[0].EngineID)
+		assert.Equal(t, "BTC-USDT", rejectRes.Batch.Logs[0].MarketID)
+	})
+
+	t.Run("batch CancelOrders", func(t *testing.T) {
+		t.Parallel()
+		book := NewOrderBook("BTC-USDT", WithEngineID("eng-1"))
+		placeCopy(t, book, routedPlace("o1", 7, Buy, 100, 2, 1))
+
+		outcomes := make([]CancelOutcome, 2)
+		batch, err := book.CancelOrders(&CancelOrdersRequest{
+			CommandID: "cmd-batch",
+			UserID:    7,
+			Timestamp: 10,
+			OrderIDs:  []string{"o1", "missing"},
+		}, outcomes)
+		require.NoError(t, err)
+		require.Len(t, batch.Logs, 2)
+		assert.Equal(t, protocol.LogTypeCancel, batch.Logs[0].Type)
+		assert.Equal(t, "eng-1", batch.Logs[0].EngineID)
+		assert.Equal(t, "BTC-USDT", batch.Logs[0].MarketID)
+		assert.Equal(t, Buy, batch.Logs[0].Side)
+		assert.True(t, batch.Logs[0].Price.Equal(udecimal.MustParse("100")))
+		assert.Equal(t, protocol.LogTypeReject, batch.Logs[1].Type)
+		assert.Equal(t, "eng-1", batch.Logs[1].EngineID)
+		assert.Equal(t, "BTC-USDT", batch.Logs[1].MarketID)
+	})
 }

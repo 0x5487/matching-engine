@@ -10,12 +10,12 @@ import (
 
 // LogBatch is the logs one call produced, in the order the book produced them.
 //
-// A book returns its own batch from PlaceOrder, CancelOrder, CancelOrders and AmendOrder. The
-// batch and the logs in it are valid until the next call on the same book, which
-// reclaims them when it starts: the batch is emptied and the storage it points
-// into is zeroed for reuse. A caller that keeps a log, or the Logs slice, past
-// that next call reads storage that now belongs to another call. The same rule
-// covers a Publisher (see Publisher): copy inside Publish.
+// A book returns its own batch from PlaceOrder, CancelOrder, CancelOrders and
+// AmendOrder. The batch and the logs in it are valid until the next call on the
+// same book, which reclaims them when it starts: the batch is emptied and the
+// storage it points into is zeroed for reuse. A caller that keeps a log, or the
+// Logs slice, past that next call reads storage that now belongs to another
+// call. The same rule covers a Publisher (see Publisher): copy inside Publish.
 type LogBatch struct {
 	Logs []*OrderBookLog
 	// storage is the batch's own value array; Logs points into it. It grows as a
